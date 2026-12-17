@@ -1,0 +1,199 @@
+import AppKit
+import BosunHelperKit
+import Foundation
+import ServiceManagement
+
+/// Bosun's side of the root helper: installs it (a launch daemon the user
+/// approves once), talks to it over XPC, and runs `DriverPipeline` on every
+/// key from the keyboards it took over. Key handling lives on `queue`, never
+/// the main thread; the heartbeat comes from that same queue, so if key
+/// handling ever stalls the helper lets go of the keyboards within seconds.
+final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable {
+    enum Install: Equatable {
+        case notRegistered, requiresApproval, enabled, notFound
+    }
+
+    /// Main-thread callbacks.
+    var onStatus: (HelperStatus?) -> Void = { _ in }
+    var onLaunch: (String) -> Void = { _ in }
+
+    private let queue = DispatchQueue(label: "bosun.driver", qos: .userInteractive)
+    // queue only
+    private var pipeline = DriverPipeline()
+    private var proxy: BosunHelperProtocol?
+    private var heartbeat: DispatchSourceTimer?
+    // main only
+    private var connection: NSXPCConnection?
+    private var retry: DispatchWorkItem?
+    private(set) var connected = false
+
+    private var service: SMAppService { .daemon(plistName: HelperConstants.daemonPlist) }
+
+    var install: Install {
+        switch service.status {
+        case .notRegistered: .notRegistered
+        case .enabled: .enabled
+        case .requiresApproval: .requiresApproval
+        case .notFound: .notFound
+        @unknown default: .notFound
+        }
+    }
+
+    func register() throws {
+        try service.register()
+        Log.info("helper registered (\(install))", "driver")
+    }
+
+    func unregister() {
+        disconnect()
+        try? service.unregister()
+        Log.info("helper unregistered", "driver")
+    }
+
+    static func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+
+    // MARK: Connection (main thread)
+
+    func connect() {
+        guard connection == nil else { return }
+        retry?.cancel()
+        let connection = NSXPCConnection(machServiceName: HelperConstants.machService, options: .privileged)
+        connection.remoteObjectInterface = NSXPCInterface(with: BosunHelperProtocol.self)
+        connection.exportedInterface = NSXPCInterface(with: BosunHelperClientProtocol.self)
+        connection.exportedObject = self
+        connection.setCodeSigningRequirement(
+            "identifier \"\(HelperConstants.helperIdentifier)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(HelperConstants.teamID)\"")
+        connection.invalidationHandler = { [weak self] in DispatchQueue.main.async { self?.lost("invalidated") } }
+        connection.interruptionHandler = { [weak self] in DispatchQueue.main.async { self?.lost("interrupted") } }
+        connection.resume()
+        self.connection = connection
+        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+            Log.info("helper call failed: \(error.localizedDescription)", "driver")
+        } as? BosunHelperProtocol
+        queue.async { self.proxy = proxy }
+        proxy?.hello(version: HelperConstants.version) { [weak self] version, data in
+            DispatchQueue.main.async { self?.greeted(version: version, data) }
+        }
+    }
+
+    private func greeted(version: Int, _ data: Data) {
+        guard connection != nil else { return }
+        if version != HelperConstants.version {
+            // An older helper is still running from before an update: restart it.
+            Log.info("helper speaks version \(version), want \(HelperConstants.version); restarting it", "driver")
+            queue.async { self.proxy?.quit() }
+            disconnect()
+            scheduleRetry(after: 1.5)
+            return
+        }
+        connected = true
+        Log.info("connected to the helper", "driver")
+        startHeartbeat()
+        onStatus(HelperStatus.decode(data))
+    }
+
+    func disconnect() {
+        retry?.cancel()
+        stopHeartbeat()
+        let old = connection
+        connection = nil
+        connected = false
+        old?.invalidationHandler = nil
+        old?.interruptionHandler = nil
+        old?.invalidate()
+        queue.async {
+            self.proxy = nil
+            _ = self.pipeline.reset()
+        }
+    }
+
+    private func lost(_ why: String) {
+        guard connection != nil else { return }
+        Log.info("helper connection \(why)", "driver")
+        disconnect()
+        onStatus(nil)
+        scheduleRetry(after: 2)
+    }
+
+    private func scheduleRetry(after seconds: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.install == .enabled else { return }
+            self.connect()
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    // MARK: Requests
+
+    func setGrab(_ enabled: Bool) {
+        queue.async {
+            self.proxy?.setGrab(enabled, excluded: []) { [weak self] data in
+                DispatchQueue.main.async { self?.onStatus(HelperStatus.decode(data)) }
+            }
+        }
+    }
+
+    func update(_ config: DriverPipeline.Config) {
+        queue.async { self.post(self.pipeline.update(config)) }
+    }
+
+    func setFrontApp(_ bundleID: String?) {
+        queue.async { self.pipeline.app = bundleID }
+    }
+
+    func syncCapsLockLight() {
+        queue.asyncAfter(deadline: .now() + 0.15) {
+            guard let on = CapsLock.isOn else { return }
+            self.proxy?.setCapsLockLED(on)
+        }
+    }
+
+    // MARK: BosunHelperClientProtocol (XPC queue)
+
+    func input(_ events: Data) {
+        let inputs = HelperInput.decode(events)
+        queue.async {
+            var effects: [DriverPipeline.Effect] = []
+            for input in inputs { effects += self.pipeline.process(input) }
+            self.post(effects)
+        }
+    }
+
+    func status(_ status: Data) {
+        let decoded = HelperStatus.decode(status)
+        DispatchQueue.main.async { self.onStatus(decoded) }
+    }
+
+    // MARK: queue
+
+    private func post(_ effects: [DriverPipeline.Effect]) {
+        var reports: [HelperReport] = []
+        for effect in effects {
+            switch effect {
+            case .report(let report): reports.append(report)
+            case .launch(let bundleID): DispatchQueue.main.async { self.onLaunch(bundleID) }
+            case .capsLockSent: syncCapsLockLight()
+            }
+        }
+        if !reports.isEmpty { proxy?.post(HelperReport.encode(reports)) }
+    }
+
+    private func startHeartbeat() {
+        queue.async {
+            self.heartbeat?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: 1, leeway: .milliseconds(100))
+            timer.setEventHandler { [weak self] in self?.proxy?.ping() }
+            timer.resume()
+            self.heartbeat = timer
+        }
+    }
+
+    private func stopHeartbeat() {
+        queue.async {
+            self.heartbeat?.cancel()
+            self.heartbeat = nil
+        }
+    }
+}

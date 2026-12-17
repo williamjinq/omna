@@ -25,6 +25,8 @@ struct KeyboardSettings: View {
         VStack(alignment: .leading, spacing: 14) {
             KeyboardStatus(module: module)
 
+            DriverSettings(module: module)
+
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Disable built-in keyboard when an external keyboard is connected",
                        isOn: $module.disableBuiltInWhenExternalConnected)
@@ -65,7 +67,7 @@ struct KeyboardSettings: View {
                 .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            Text("Key remaps happen first, in the keyboard driver; shortcuts, layers and tap/hold keys then see the remapped keys. Among those, a held layer wins over a hold key, which wins over a shortcut; within a kind, the rule higher in the list wins. Password fields and other secure input bypass everything except key remaps.")
+            Text("Key remaps happen first, in the keyboard driver; shortcuts, layers and tap/hold keys then see the remapped keys. Among those, a held layer wins over a hold key, which wins over a shortcut; within a kind, the rule higher in the list wins. With the virtual keyboard on, every rule also works in password fields; without it, secure input bypasses everything except key remaps.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
             if let debug = Self.debugView { debugContent(debug) }
@@ -155,7 +157,9 @@ struct KeyboardStatus: View {
             if let error = module.mappingError {
                 StatusLine(symbol: "xmark.octagon.fill", tint: .red, text: "Key remaps failed: \(error)")
             }
-            if module.needsTap && module.isRunning && !module.tapRunning {
+            if module.driverActive {
+                if !compact { StatusLine(symbol: "checkmark.circle.fill", tint: .green, text: activeText) }
+            } else if module.needsTap && module.isRunning && !module.tapRunning {
                 HStack(alignment: .firstTextBaseline) {
                     StatusLine(symbol: "hand.raised.fill", tint: .orange, text: module.accessibilityGranted
                         ? "The key event tap could not start. Remove Bosun from Accessibility in System Settings, then add it again."
@@ -173,6 +177,12 @@ struct KeyboardStatus: View {
     }
 
     private var activeText: String {
+        if module.driverActive {
+            let rules = module.program.remapCount - module.program.carriers.count + module.program.tap.shortcuts.count + module.program.tap.holds.count
+            var text = "\(rules) rule\(rules == 1 ? "" : "s") active through the virtual keyboard, including in password fields"
+            if module.builtInDisabled { text += " · built-in keyboard disabled" }
+            return text
+        }
         let remaps = module.program.remapCount - (module.tapRunning ? 0 : module.program.carriers.count)
         let tapRules = module.program.tap.shortcuts.count + module.program.tap.holds.count
         var parts = ["\(remaps) key remap\(remaps == 1 ? "" : "s") active"]

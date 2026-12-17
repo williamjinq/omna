@@ -105,6 +105,21 @@ final class KeyTap: @unchecked Sendable {
         return true
     }
 
+    /// Re-enables a tap macOS switched off without telling the callback.
+    /// Returns false only when the tap is dead and has to be built again.
+    func ensureEnabled() -> Bool {
+        guard let port = portLock.withLockUnchecked({ $0 }) else { return true }
+        if !CFMachPortIsValid(port) {
+            Log.info("event tap port is no longer valid", "keyboard")
+            return false
+        }
+        if CGEvent.tapIsEnabled(tap: port) { return true }
+        CGEvent.tapEnable(tap: port, enable: true)
+        let now = CGEvent.tapIsEnabled(tap: port)
+        Log.info("event tap was found disabled; re-enabled (now \(now ? "on" : "still off"))", "keyboard")
+        return now
+    }
+
     func stop() {
         guard let port = portLock.withLockUnchecked({ port -> CFMachPort? in
             defer { port = nil }
@@ -129,6 +144,7 @@ final class KeyTap: @unchecked Sendable {
         let kind: KeyEngine.Input.Kind
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            Log.info("event tap \(type == .tapDisabledByTimeout ? "timed out" : "was disabled by user input"); re-enabling", "keyboard")
             // Key-ups may have been missed while disabled; start clean.
             shared.withLock {
                 $0.state = .init()

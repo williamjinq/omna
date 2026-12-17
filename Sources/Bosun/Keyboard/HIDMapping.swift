@@ -169,7 +169,7 @@ enum HIDMapping {
         for service in services where service.isKeyboard {
             if service.builtIn {
                 if seenBuiltIn.insert(service.device).inserted { builtIn.append(service.device) }
-            } else if !mouseDevices.contains(service.device), service.transport != "Virtual" {
+            } else if !mouseDevices.contains(service.device), service.transport != "Virtual", !service.device.isVirtualKeyboard {
                 if seenExternal.insert(service.device).inserted { external.append(service.device) }
             }
         }

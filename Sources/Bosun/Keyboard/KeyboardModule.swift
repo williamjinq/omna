@@ -1,4 +1,5 @@
 import ApplicationServices
+import BosunHelperKit
 import SwiftUI
 
 /// A driverless key remapper. Key → key remaps go through the HID event system
@@ -24,6 +25,22 @@ final class KeyboardModule: ObservableObject, BosunModule {
     @Published private(set) var keyboards: [KeyboardDevice] = []
     @Published private(set) var builtInKeyboards: [KeyboardDevice] = []
     @Published private(set) var externalKeyboards: [KeyboardDevice] = []
+    // Driver mode: a root helper takes the keyboards over and types through the
+    // Karabiner DriverKit virtual keyboard, so rules also work in secure input.
+    @Published private(set) var driverInstall: DriverMode.Install = .notRegistered
+    @Published private(set) var driverStatus: HelperStatus?
+    /// Set when the keyboards were let go with the emergency keys; cleared by
+    /// turning driver mode off and on, or by restarting the module.
+    @Published private(set) var driverSuspended = false
+    @Published private(set) var driverError: String?
+    @Published var useDriver: Bool {
+        didSet {
+            guard useDriver != oldValue else { return }
+            UserDefaults.standard.set(useDriver, forKey: Self.useDriverKey)
+            driverSuspended = false
+            if isRunning { sync() }
+        }
+    }
     @Published var disableBuiltInWhenExternalConnected: Bool {
         didSet {
             guard disableBuiltInWhenExternalConnected != oldValue else { return }
@@ -38,6 +55,10 @@ final class KeyboardModule: ObservableObject, BosunModule {
 
     private static let appliedKey = "keyboard.appliedMapping"
     private static let disableBuiltInKey = "keyboard.disableBuiltInWhenExternalConnected"
+    private static let useDriverKey = "keyboard.useDriver"
+    let driver = DriverMode()
+    private var grabRequested = false
+    private var grabFailedAt: Date?
     private let tap = KeyTap()
     private let watcher = KeyboardWatcher()
     private var builtInFnUsages: [UInt64] = []
@@ -50,9 +71,13 @@ final class KeyboardModule: ObservableObject, BosunModule {
         let rules = KeyRuleSet.load().rules
         self.rules = rules
         self.disableBuiltInWhenExternalConnected = UserDefaults.standard.bool(forKey: Self.disableBuiltInKey)
+        self.useDriver = UserDefaults.standard.object(forKey: Self.useDriverKey) as? Bool ?? true
         program = KeyCompiler.compile(rules)
         tap.onLaunch = { bundleID in DispatchQueue.main.async { Self.open(bundleID) } }
         tap.onCapsLock = { CapsLock.pressed(long: $0) }
+        driver.onLaunch = { bundleID in Self.open(bundleID) }
+        driver.onStatus = { [weak self] status in MainActor.assumeIsolated { self?.driverStatusChanged(status) } }
+        driverInstall = driver.install
     }
 
     // MARK: BosunModule
@@ -61,19 +86,30 @@ final class KeyboardModule: ObservableObject, BosunModule {
         guard !isRunning else { return }
         isRunning = true
         tap.setFrontApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        driver.setFrontApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        driverSuspended = false
         let center = NSWorkspace.shared.notificationCenter
         observers = [
             center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 // The mapping can be lost across sleep.
+                Log.info("woke from sleep; re-syncing", "keyboard")
                 MainActor.assumeIsolated { self?.sync() }
             },
             center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 let bundleID = app?.bundleIdentifier
-                MainActor.assumeIsolated { self?.tap.setFrontApp(bundleID) }
+                MainActor.assumeIsolated {
+                    self?.tap.setFrontApp(bundleID)
+                    self?.driver.setFrontApp(bundleID)
+                }
             },
         ]
-        watcher.start { [weak self] in self?.sync() }
+        watcher.start { [weak self] in
+            guard let self else { return }
+            Log.info("keyboards changed: \(Self.keyboardSummary())", "keyboard")
+            sync()
+        }
+        Log.info("keyboard module started; accessibility \(AXIsProcessTrusted() ? "granted" : "missing"); keyboards: \(Self.keyboardSummary())", "keyboard")
         sync()
         refreshStatus()
         scheduleTimer()
@@ -87,6 +123,10 @@ final class KeyboardModule: ObservableObject, BosunModule {
         watcher.stop()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers = []
+        driver.setGrab(false)
+        grabRequested = false
+        driver.disconnect()
+        driverStatus = nil
         tap.stop()
         tapRunning = false
         tapLocation = nil
@@ -171,6 +211,7 @@ final class KeyboardModule: ObservableObject, BosunModule {
     func beginRecording(_ mode: RecordingMode) {
         recording = mode
         tap.setPaused(true)
+        driver.update(driverConfig)
         if isRunning { applyMapping() }
     }
 
@@ -178,6 +219,7 @@ final class KeyboardModule: ObservableObject, BosunModule {
         guard recording != nil else { return }
         recording = nil
         tap.setPaused(false)
+        driver.update(driverConfig)
         if isRunning { applyMapping() }
     }
 
@@ -238,19 +280,140 @@ final class KeyboardModule: ObservableObject, BosunModule {
     /// Brings the tap and the system mapping in line with the rules.
     private func sync(quiet: Bool = false) {
         refreshClassifiedKeyboards()
+        prepareDriver()
         syncTap()
+        // The system mapping must be out of the way before the keyboards are
+        // taken over: it would also apply to the virtual keyboard.
         applyMapping(quiet: quiet)
+        requestGrab()
+    }
+
+    // MARK: Driver mode
+
+    /// True while the helper does all the remapping: no event tap, no `hidutil` entries.
+    var driverEngaged: Bool {
+        guard isRunning, useDriver, !driverSuspended, driverInstall == .enabled, let status = driverStatus else { return false }
+        if let failed = grabFailedAt, Date().timeIntervalSince(failed) < 30 { return false }
+        return status.ready && status.inputAccess
+    }
+
+    var driverActive: Bool { driverEngaged && driverStatus?.grabbing == true }
+
+    func installDriverHelper() {
+        do {
+            try driver.register()
+            driverError = nil
+        } catch {
+            Log.info("helper registration: \(error)", "driver")
+            // macOS refuses until the user approves it in Login Items; that is the next step, not an error.
+            driverError = driver.install == .requiresApproval || driver.install == .enabled ? nil : error.localizedDescription
+        }
+        driverInstall = driver.install
+        if driverInstall == .requiresApproval { DriverMode.openLoginItems() }
+        if isRunning { sync() }
+    }
+
+    func uninstallDriverHelper() {
+        driver.setGrab(false)
+        grabRequested = false
+        driver.unregister()
+        driverStatus = nil
+        driverInstall = driver.install
+        if isRunning { sync() }
+    }
+
+    func installVirtualKeyboardDriver() {
+        NSWorkspace.shared.open(HelperConstants.vhidPackageURL)
+    }
+
+    private func prepareDriver() {
+        let install = driver.install
+        if install != driverInstall { driverInstall = install }
+        if install == .enabled, driverError != nil { driverError = nil }
+        if isRunning && useDriver && install == .enabled {
+            driver.connect()
+        } else if driver.connected {
+            driver.setGrab(false)
+            grabRequested = false
+            driver.disconnect()
+            driverStatus = nil
+        }
+        driver.update(driverConfig)
+    }
+
+    private func requestGrab() {
+        let want = driverEngaged
+        guard want != grabRequested || (want && driverStatus?.grabbing == false) else { return }
+        grabRequested = want
+        Log.info(want ? "handing the keyboards to the helper" : "taking the keyboards back from the helper", "driver")
+        driver.setGrab(want)
+    }
+
+    /// The rules as the helper path applies them.
+    private var driverConfig: DriverPipeline.Config {
+        switch recording {
+        case .physical:
+            return DriverPipeline.Config()
+        case .logical:
+            return DriverPipeline.Config(program: program, global: program.global.filter { !program.carriers.contains($0) },
+                                         devices: driverDevices, engine: KeyEngine.Config())
+        case nil:
+            return DriverPipeline.Config(program: program, devices: driverDevices)
+        }
+    }
+
+    private var driverDevices: [KeyboardDevice: [HIDMapping.Entry]] {
+        var devices = program.devices
+        if disableBuiltInWhenExternalConnected && !externalKeyboards.isEmpty {
+            let disableEntries = HIDMapping.buildDisableEntries(extra: builtInFnUsages)
+            for device in builtInKeyboards { devices[device] = disableEntries }
+        }
+        return devices
+    }
+
+    private func driverStatusChanged(_ status: HelperStatus?) {
+        let before = driverStatus
+        driverStatus = status
+        guard let status else {
+            if before != nil, isRunning { sync() }
+            return
+        }
+        if before?.grabbing != status.grabbing || before?.grabbed != status.grabbed {
+            Log.info("helper \(status.grabbing ? "holds" : "does not hold") the keyboards: \(status.grabbed.map(\.name).joined(separator: ", "))", "driver")
+            if status.grabbing { driver.syncCapsLockLight() }
+        }
+        if let released = status.released, before?.released != released {
+            Log.info("helper let go of the keyboards: \(released)", "driver")
+            grabRequested = false
+            if released.hasPrefix("emergency") { driverSuspended = true }
+        }
+        if grabRequested && !status.grabbing && status.released == nil && before?.grabbing == true {
+            grabFailedAt = Date()
+        }
+        if before?.ready != status.ready || before?.inputAccess != status.inputAccess || before?.grabbing != status.grabbing
+            || status.released != before?.released {
+            if isRunning { sync() }
+        }
     }
 
     // MARK: Event tap
 
     private func syncTap() {
         let trusted = AXIsProcessTrusted()
-        if trusted != accessibilityGranted { accessibilityGranted = trusted }
+        if trusted != accessibilityGranted {
+            Log.info("accessibility \(trusted ? "granted" : "revoked")", "keyboard")
+            accessibilityGranted = trusted
+        }
+        if tap.isRunning, !tap.ensureEnabled() {
+            // A dead tap never comes back; the code below builds a new one.
+            tap.stop()
+            Log.info("event tap dropped to be rebuilt", "keyboard")
+        }
         tap.update(program.tap)
-        let wanted = isRunning && needsTap && trusted
+        let wanted = isRunning && needsTap && trusted && !driverEngaged
         if wanted, !tap.isRunning {
             if tap.start() { Log.info("event tap started at the \(tap.location?.rawValue ?? "?") level", "keyboard") }
+            else { Log.info("event tap could not be created (accessibility \(trusted ? "granted" : "missing"))", "keyboard") }
         } else if !wanted, tap.isRunning {
             // Also reached when permission is revoked: a tap left behind then
             // would swallow every keystroke.
@@ -279,7 +442,7 @@ final class KeyboardModule: ObservableObject, BosunModule {
 
     /// What should be in the system mapping right now.
     private var desiredMapping: HIDMapping.Desired {
-        guard isRunning, recording != .physical else { return .init() }
+        guard isRunning, recording != .physical, !driverEngaged else { return .init() }
         // Without the tap to swallow it, a carried Caps Lock would be a dead key.
         let carriers = tap.isRunning && recording == nil ? [] : program.carriers
         var devices = program.devices
@@ -315,6 +478,12 @@ final class KeyboardModule: ObservableObject, BosunModule {
     }
 
     // MARK: Helpers
+
+    /// Attached keyboards for the log, e.g. "NuPhy Air75 HE, Apple Internal Keyboard / Trackpad".
+    nonisolated static func keyboardSummary() -> String {
+        let names = HIDMapping.keyboards().map { $0.name.isEmpty ? $0.id : $0.name }
+        return names.isEmpty ? "none" : names.joined(separator: ", ")
+    }
 
     private static func open(_ bundleID: String) {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {

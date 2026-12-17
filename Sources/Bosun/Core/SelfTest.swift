@@ -7,7 +7,7 @@ enum SelfTest {
 
     static func runAndExit() -> Never {
         let checks: [Check] = MonitorChecks.all + SensorsChecks.all + TintChecks.all
-            + DisplaysChecks.all + KeyboardChecks.all + AudioChecks.all
+            + DisplaysChecks.all + KeyboardChecks.all + DriverChecks.all + AudioChecks.all
         var failed = 0
         for check in checks {
             if let failure = check.run() {

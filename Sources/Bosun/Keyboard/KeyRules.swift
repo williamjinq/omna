@@ -66,6 +66,8 @@ struct KeyboardDevice: Codable, Hashable, Identifiable {
     var productID: Int
     var name: String = ""
     var id: String { "\(vendorID):\(productID)" }
+    /// The Karabiner DriverKit virtual keyboard (driver mode's output); it reports no transport.
+    var isVirtualKeyboard: Bool { vendorID == 0x16C0 && productID == 0x27DB }
 
     // The name is only a label; two records for the same hardware are equal.
     static func == (a: KeyboardDevice, b: KeyboardDevice) -> Bool { a.vendorID == b.vendorID && a.productID == b.productID }

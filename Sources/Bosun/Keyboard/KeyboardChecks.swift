@@ -1030,7 +1030,7 @@ enum KeyboardChecks {
             .init(device: external, builtIn: false, isKeyboard: true, primaryUsagePage: 1, primaryUsage: 6, transport: "USB"),
             .init(device: external, builtIn: false, isKeyboard: true, primaryUsagePage: 1, primaryUsage: 6, transport: "USB"),
             // Virtual keyboard
-            .init(device: virtual, builtIn: false, isKeyboard: true, primaryUsagePage: 1, primaryUsage: 6, transport: "Virtual"),
+            .init(device: virtual, builtIn: false, isKeyboard: true, primaryUsagePage: 1, primaryUsage: 6, transport: nil),
         ]
         let classified = HIDMapping.classify(services)
         if classified.builtIn != [builtIn] { return "built-in classified as \(classified.builtIn)" }

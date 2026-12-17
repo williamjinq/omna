@@ -274,7 +274,7 @@ enum KeyEngine {
     }
 
     /// Modifiers currently injected by held keys.
-    private static func injected(_ config: Config, _ state: State) -> Mods {
+    static func injected(_ config: Config, _ state: State) -> Mods {
         state.holds.reduce(into: Mods()) { mods, active in
             if active.phase == .hold { mods.formUnion(config.holds[active.index].injected) }
         }
