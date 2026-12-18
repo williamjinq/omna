@@ -9,6 +9,8 @@ enum DriverChecks {
         ("driver pipeline: plain typing and modifiers pass through", plainTyping),
         ("driver pipeline: remaps per keyboard, media keys, swallowed keys", remaps),
         ("driver pipeline: nothing stays down", hygiene),
+        ("driver pipeline: built-in top row sends media keys, fn sends F-keys", functionKeys),
+        ("built-in keyboards on this Mac have an F-key table", builtInTables),
     ]
 
     /// The rules as stored on this Mac (keyboard.ruleset, version 2).
@@ -140,6 +142,58 @@ enum DriverChecks {
         if let e = expect(sim.key("volume_increment", false), ["consumer []"], "media key up") { return e }
         if let e = expect(sim.key("mission_control", true), ["apple [10]"], "apple vendor key") { return e }
         if let e = expect(sim.key("mission_control", false), ["apple []"], "apple vendor key up") { return e }
+        return nil
+    }
+
+    /// This Mac's `FnFunctionUsageMap` (MacBook Pro, Apple Silicon).
+    static let builtInFnMap = "0x0007003a,0x00ff0005,0x0007003b,0x00ff0004,0x0007003c,0xff010010,0x0007003d,0x000c0221,0x0007003e,0x000c00cf,0x0007003f,0x0001009b,0x00070040,0x000c00b4,0x00070041,0x000c00cd,0x00070042,0x000c00b3,0x00070043,0x000c00e2,0x00070044,0x000c00ea,0x00070045,0x000c00e9"
+
+    private static func functionKeys() -> String? {
+        let builtIn = (vendor: UInt32(0x5AC), product: UInt32(0x342))
+        let pairs = HIDMapping.parseFnUsagePairs(builtInFnMap)
+        if pairs.count != 12 { return "parsed \(pairs.count) pairs, want 12" }
+        guard let base = userConfig() else { return "ruleset does not decode" }
+        var config = base
+        config.functionKeys["\(builtIn.vendor):\(builtIn.product)"] = pairs
+        var sim = Sim(config)
+        // No fn: the media keys, through the pages the virtual keyboard understands.
+        if let e = expect(sim.key("f1", true, device: builtIn), ["consumer [70]"], "F1 → brightness down") { return e }
+        if let e = expect(sim.key("f1", false, device: builtIn), ["consumer []"], "F1 up") { return e }
+        if let e = expect(sim.key("f2", true, device: builtIn), ["consumer [6F]"], "F2 → brightness up") { return e }
+        _ = sim.key("f2", false, device: builtIn)
+        if let e = expect(sim.key("f3", true, device: builtIn), ["apple [10]"], "F3 → Mission Control") { return e }
+        _ = sim.key("f3", false, device: builtIn)
+        if let e = expect(sim.key("f6", true, device: builtIn), ["desktop [9B]"], "F6 → Do Not Disturb") { return e }
+        if let e = expect(sim.key("f6", false, device: builtIn), ["desktop []"], "F6 up") { return e }
+        if let e = expect(sim.key("f12", true, device: builtIn), ["consumer [E9]"], "F12 → volume up") { return e }
+        _ = sim.key("f12", false, device: builtIn)
+        // fn (here Right Control, remapped) held: the plain F-key.
+        _ = sim.key("right_control", true, device: builtIn)
+        if let e = expect(sim.key("f1", true, device: builtIn), ["kb m00 [3A]"], "fn + F1 → F1") { return e }
+        _ = sim.key("right_control", false, device: builtIn)
+        // Released after fn: the key-up still releases F1, not brightness.
+        if let e = expect(sim.key("f1", false, device: builtIn), ["kb m00 []"], "F1 up after fn up") { return e }
+        // External keyboards are left alone.
+        if let e = expect(sim.key("f1", true), ["kb m00 [3A]"], "external F1") { return e }
+        _ = sim.key("f1", false)
+        // "Use F1, F2, etc. as standard function keys": the other way round.
+        config.standardFunctionKeys = true
+        sim = Sim(config)
+        if let e = expect(sim.key("f1", true, device: builtIn), ["kb m00 [3A]"], "standard F1") { return e }
+        _ = sim.key("f1", false, device: builtIn)
+        _ = sim.key("right_control", true, device: builtIn)
+        if let e = expect(sim.key("f1", true, device: builtIn), ["consumer [70]"], "standard fn + F1 → brightness") { return e }
+        _ = sim.key("f1", false, device: builtIn)
+        _ = sim.key("right_control", false, device: builtIn)
+        return nil
+    }
+
+    private static func builtInTables() -> String? {
+        let classified = HIDMapping.classifiedKeyboards()
+        for device in classified.builtIn where classified.builtInFnMaps[device]?.count != 12 {
+            return "\(device.name) (\(device.id)): \(classified.builtInFnMaps[device]?.count ?? 0) F-keys"
+        }
+        if !classified.builtIn.isEmpty, HIDMapping.registryFnUsageMaps().isEmpty { return "FnFunctionUsageMap not found in the IORegistry" }
         return nil
     }
 

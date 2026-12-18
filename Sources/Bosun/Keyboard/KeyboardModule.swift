@@ -62,6 +62,8 @@ final class KeyboardModule: ObservableObject, BosunModule {
     private let tap = KeyTap()
     private let watcher = KeyboardWatcher()
     private var builtInFnUsages: [UInt64] = []
+    private var builtInFnMaps: [KeyboardDevice: [UInt64: UInt64]] = [:]
+    private var fnStateObserver: NSObjectProtocol?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var panelVisible = false
@@ -104,6 +106,14 @@ final class KeyboardModule: ObservableObject, BosunModule {
                 }
             },
         ]
+        // System Settings → Keyboard → "Use F1, F2, etc. keys as standard function keys".
+        fnStateObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.keyboard.fnstatedidchange"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.driver.update(self.driverConfig)
+            }
+        }
         watcher.start { [weak self] in
             guard let self else { return }
             Log.info("keyboards changed: \(Self.keyboardSummary())", "keyboard")
@@ -123,6 +133,8 @@ final class KeyboardModule: ObservableObject, BosunModule {
         watcher.stop()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers = []
+        if let fnStateObserver { DistributedNotificationCenter.default().removeObserver(fnStateObserver) }
+        fnStateObserver = nil
         driver.setGrab(false)
         grabRequested = false
         driver.disconnect()
@@ -233,6 +245,10 @@ final class KeyboardModule: ObservableObject, BosunModule {
         if builtInKeyboards != classified.builtIn { builtInKeyboards = classified.builtIn }
         if externalKeyboards != classified.external { externalKeyboards = classified.external }
         builtInFnUsages = classified.builtInFnUsages
+        if builtInFnMaps != classified.builtInFnMaps {
+            builtInFnMaps = classified.builtInFnMaps
+            Log.info("top row tables: " + (builtInFnMaps.isEmpty ? "none" : builtInFnMaps.map { "\($0.key.name) (\($0.value.count) keys)" }.joined(separator: ", ")), "keyboard")
+        }
     }
 
     // MARK: Accessibility
@@ -355,11 +371,28 @@ final class KeyboardModule: ObservableObject, BosunModule {
         case .physical:
             return DriverPipeline.Config()
         case .logical:
-            return DriverPipeline.Config(program: program, global: program.global.filter { !program.carriers.contains($0) },
-                                         devices: driverDevices, engine: KeyEngine.Config())
+            var config = DriverPipeline.Config(program: program, global: program.global.filter { !program.carriers.contains($0) },
+                                               devices: driverDevices, engine: KeyEngine.Config())
+            addFunctionKeys(to: &config)
+            return config
         case nil:
-            return DriverPipeline.Config(program: program, devices: driverDevices)
+            var config = DriverPipeline.Config(program: program, devices: driverDevices)
+            addFunctionKeys(to: &config)
+            return config
         }
+    }
+
+    /// The built-in keyboards' top row, translated the way Apple's driver would.
+    private func addFunctionKeys(to config: inout DriverPipeline.Config) {
+        for (device, map) in builtInFnMaps { config.functionKeys[device.id] = map }
+        config.standardFunctionKeys = Self.standardFunctionKeys
+    }
+
+    /// Read fresh each time: System Settings writes it from another process.
+    private static var standardFunctionKeys: Bool {
+        let key = "com.apple.keyboard.fnState" as CFString
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        return (CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) as? NSNumber)?.boolValue ?? false
     }
 
     private var driverDevices: [KeyboardDevice: [HIDMapping.Entry]] {

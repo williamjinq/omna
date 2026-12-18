@@ -13,6 +13,11 @@ struct DriverPipeline {
         /// Per keyboard ("vendor:product"); checked before `global`.
         var devices: [String: [UInt64: UInt64]] = [:]
         var engine = KeyEngine.Config()
+        /// Built-in keyboards ("vendor:product") → F-key → media key. Apple's
+        /// driver does this translation, but it never sees a taken-over keyboard.
+        var functionKeys: [String: [UInt64: UInt64]] = [:]
+        /// "Use F1, F2, etc. keys as standard function keys": media keys need fn.
+        var standardFunctionKeys = false
     }
 
     enum Effect: Equatable {
@@ -38,9 +43,11 @@ struct DriverPipeline {
     private var consumerKeys: [UInt16] = []
     private var topCaseKeys: [UInt16] = []
     private var appleKeyboardKeys: [UInt16] = []
+    private var genericDesktopKeys: [UInt16] = []
     /// Keys the rules pressed with modifiers of their own, and those modifiers.
     private var heldExtras: [UInt64: UInt8] = [:]
 
+    static let genericDesktopPage: UInt64 = 0x01
     static let keyboardPage: UInt64 = 0x07
     static let consumerPage: UInt64 = 0x0C
     static let topCasePage: UInt64 = 0xFF
@@ -62,7 +69,13 @@ struct DriverPipeline {
         let physical = "\(device)|\(source)"
         let target: UInt64
         if input.pressed {
-            target = config.devices[device]?[source] ?? config.global[source] ?? source
+            let remapped = config.devices[device]?[source] ?? config.global[source] ?? source
+            // The top row of a built-in keyboard: media keys unless fn says otherwise.
+            if let media = config.functionKeys[device]?[remapped], fnDown == config.standardFunctionKeys {
+                target = media
+            } else {
+                target = remapped
+            }
             routed[physical] = target
         } else {
             target = routed.removeValue(forKey: physical) ?? source
@@ -109,7 +122,7 @@ struct DriverPipeline {
         modifiersDown = []
         fnDown = false
         reportModifiers = 0
-        keyboardKeys = []; consumerKeys = []; topCaseKeys = []; appleKeyboardKeys = []
+        keyboardKeys = []; consumerKeys = []; topCaseKeys = []; appleKeyboardKeys = []; genericDesktopKeys = []
         heldExtras = [:]
         return [.report(HelperReport(kind: .reset))]
     }
@@ -231,6 +244,8 @@ struct DriverPipeline {
             if toggle(&topCaseKeys) { effects.append(.report(HelperReport(kind: .appleVendorTopCase, keys: topCaseKeys))) }
         case Self.appleKeyboardPage:
             if toggle(&appleKeyboardKeys) { effects.append(.report(HelperReport(kind: .appleVendorKeyboard, keys: appleKeyboardKeys))) }
+        case Self.genericDesktopPage:
+            if toggle(&genericDesktopKeys) { effects.append(.report(HelperReport(kind: .genericDesktop, keys: genericDesktopKeys))) }
         default:
             break
         }

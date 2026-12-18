@@ -136,6 +136,62 @@ enum HIDMapping {
         return result
     }
 
+    /// Parses `FnFunctionUsageMap` into what each F-key does without fn
+    /// (F1 → brightness down, …), as `usagePage << 32 | usage` pairs. The
+    /// helper takes the keyboard over before Apple's driver can translate the
+    /// row, so the driver pipeline has to do it from this table.
+    static func parseFnUsagePairs(_ raw: String) -> [UInt64: UInt64] {
+        let values: [UInt64?] = raw.split(separator: ",").map { token in
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hex = trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X") ? String(trimmed.dropFirst(2)) : trimmed
+            guard let packed = UInt32(hex, radix: 16) else { return nil }
+            return UInt64(packed >> 16) << 32 | UInt64(packed & 0xFFFF)
+        }
+        var pairs: [UInt64: UInt64] = [:]
+        var index = 0
+        while index + 1 < values.count {
+            if let src = values[index], let dst = values[index + 1] {
+                pairs[src] = virtualKeyboardUsage(dst)
+            }
+            index += 2
+        }
+        return pairs
+    }
+
+    /// `FnFunctionUsageMap` of an Apple Silicon MacBook's built-in keyboard.
+    static let defaultFnUsageMap = "0x0007003a,0x00ff0005,0x0007003b,0x00ff0004,0x0007003c,0xff010010,0x0007003d,0x000c0221,0x0007003e,0x000c00cf,0x0007003f,0x0001009b,0x00070040,0x000c00b4,0x00070041,0x000c00cd,0x00070042,0x000c00b3,0x00070043,0x000c00e2,0x00070044,0x000c00ea,0x00070045,0x000c00e9"
+
+    /// Built-in keyboards' `FnFunctionUsageMap`, read from their HID event services.
+    static func registryFnUsageMaps() -> [(KeyboardDevice, String)] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDEventService"), &iterator) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var result: [(KeyboardDevice, String)] = []
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
+            func property(_ key: String) -> Any? {
+                IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+            }
+            guard let raw = property("FnFunctionUsageMap") as? String,
+                  (property("Built-In") as? NSNumber)?.boolValue == true,
+                  let vendor = (property("VendorID") as? NSNumber)?.intValue,
+                  let product = (property("ProductID") as? NSNumber)?.intValue else { continue }
+            let name = property("Product") as? String ?? "Keyboard \(vendor):\(product)"
+            result.append((KeyboardDevice(vendorID: vendor, productID: product, name: name), raw))
+        }
+        return result
+    }
+
+    /// The virtual keyboard does not move the display brightness for Apple's
+    /// top-case usages; the consumer ones (what Karabiner sends) do.
+    private static func virtualKeyboardUsage(_ usage: UInt64) -> UInt64 {
+        switch usage {
+        case 0xFF_0000_0004: 0xC_0000_006F   // brightness up
+        case 0xFF_0000_0005: 0xC_0000_0070   // brightness down
+        default: usage
+        }
+    }
+
     /// Minimal metadata for one HID service, used to distinguish built-in keyboards,
     /// real external keyboards, and mice that expose a secondary keyboard interface.
     struct ServiceInfo: Equatable {
@@ -152,6 +208,8 @@ enum HIDMapping {
         var external: [KeyboardDevice] = []
         /// Extra target usages reported by the built-in keyboard's `FnFunctionUsageMap`.
         var builtInFnUsages: [UInt64] = []
+        /// Each built-in keyboard's F-key → media key table (see `parseFnUsagePairs`).
+        var builtInFnMaps: [KeyboardDevice: [UInt64: UInt64]] = [:]
     }
 
     /// Splits HID services into built-in keyboards and external keyboards.
@@ -296,6 +354,7 @@ enum HIDMapping {
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         guard let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] else { return .init() }
         var fnUsages: [UInt64] = []
+        var fnMaps: [KeyboardDevice: [UInt64: UInt64]] = [:]
         let infos: [ServiceInfo] = services.compactMap { service in
             let isKeyboard = IOHIDServiceClientConformsTo(service, 1, 6) != 0
             func number(_ key: String) -> Int? { (IOHIDServiceClientCopyProperty(service, key as CFString) as? NSNumber)?.intValue }
@@ -315,7 +374,20 @@ enum HIDMapping {
                                primaryUsagePage: primaryPage, primaryUsage: primaryUsage, transport: transport)
         }
         var result = classify(infos)
+        // The service clients do not carry `FnFunctionUsageMap`; the keyboard
+        // event driver in the IORegistry does.
+        for (device, raw) in registryFnUsageMaps() {
+            let pairs = parseFnUsagePairs(raw)
+            if !pairs.isEmpty { fnMaps[device, default: [:]].merge(pairs) { old, _ in old } }
+            if fnUsages.isEmpty { fnUsages = parseFnUsageMap(raw) }
+        }
+        // Every Apple built-in keyboard has a top row; if the table is not
+        // published, use the one Apple Silicon MacBooks ship with.
+        for device in result.builtIn where fnMaps[device] == nil && device.vendorID == 0x05AC {
+            fnMaps[device] = parseFnUsagePairs(defaultFnUsageMap)
+        }
         result.builtInFnUsages = fnUsages
+        result.builtInFnMaps = fnMaps
         return result
     }
 
