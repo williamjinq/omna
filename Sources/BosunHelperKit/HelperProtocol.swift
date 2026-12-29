@@ -6,8 +6,9 @@ import Foundation
 public enum HelperConstants {
     public static let machService = "local.jinqiu.Bosun.helper"
     public static let daemonPlist = "local.jinqiu.Bosun.helper.plist"
-    /// Bumped whenever the protocol changes; Bosun restarts an older helper.
-    public static let version = 2
+    /// Bumped whenever the protocol, the helper or its launchd plist changes;
+    /// Bosun replaces an older helper.
+    public static let version = 3
     public static let teamID = "65N4VF5643"
     public static let appIdentifier = "local.jinqiu.Bosun"
     public static let helperIdentifier = "local.jinqiu.Bosun.helper"

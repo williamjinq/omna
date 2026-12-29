@@ -26,6 +26,11 @@ final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable
     private var connection: NSXPCConnection?
     private var retry: DispatchWorkItem?
     private(set) var connected = false
+    private var replacedHelper = false
+    private var replacing = false
+    /// Set while the helper is unregistered on purpose, so that quitting halfway
+    /// through a replacement is finished at the next start.
+    private static let replacingKey = "driver.replacingHelper"
 
     private var service: SMAppService { .daemon(plistName: HelperConstants.daemonPlist) }
 
@@ -46,6 +51,7 @@ final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable
 
     func unregister() {
         disconnect()
+        UserDefaults.standard.removeObject(forKey: Self.replacingKey)
         try? service.unregister()
         Log.info("helper unregistered", "driver")
     }
@@ -55,7 +61,7 @@ final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable
     // MARK: Connection (main thread)
 
     func connect() {
-        guard connection == nil else { return }
+        guard connection == nil, !replacing else { return }
         retry?.cancel()
         let connection = NSXPCConnection(machServiceName: HelperConstants.machService, options: .privileged)
         connection.remoteObjectInterface = NSXPCInterface(with: BosunHelperProtocol.self)
@@ -79,23 +85,67 @@ final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable
     private func greeted(version: Int, _ data: Data) {
         guard connection != nil else { return }
         if version != HelperConstants.version {
-            // An older helper is still running from before an update: restart it.
-            Log.info("helper speaks version \(version), want \(HelperConstants.version); restarting it", "driver")
-            // Closing the connection right away would drop the message. The helper
-            // exiting ends it (see `lost`); the check covers one that does not.
-            queue.async { self.proxy?.quit() }
-            let old = connection
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self, self.connection === old, old != nil else { return }
-                self.disconnect()
-                self.scheduleRetry(after: 1.5)
-            }
+            replaceHelper()
             return
         }
         connected = true
         Log.info("connected to the helper", "driver")
         startHeartbeat()
         onStatus(HelperStatus.decode(data))
+    }
+
+    /// An older helper is still running from before an update. It quits by itself,
+    /// which puts fans and Wi-Fi back; registering again makes launchd read the
+    /// new plist, which it otherwise keeps from the first install.
+    private func replaceHelper() {
+        // Closing the connection right away would drop the message.
+        queue.async { self.proxy?.quit() }
+        let old = connection
+        let register = !replacedHelper
+        replacedHelper = true
+        replacing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            // Unless `lost` saw the helper go and cleaned up already.
+            if self.connection === old, old != nil {
+                self.disconnect()
+                self.onStatus(nil)
+            }
+            self.retry?.cancel()
+            guard register else {
+                self.replacing = false
+                return self.scheduleRetry(after: 1.5)
+            }
+            UserDefaults.standard.set(true, forKey: Self.replacingKey)
+            let service = self.service
+            service.unregister { error in
+                if let error { Log.info("old helper not unregistered: \(error.localizedDescription)", "driver") }
+                DispatchQueue.main.async { self.registerAgain(tries: 8) }
+            }
+        }
+    }
+
+    /// Call once at start.
+    func finishReplacement() {
+        guard UserDefaults.standard.bool(forKey: Self.replacingKey), !replacing else { return }
+        Log.info("finishing the helper replacement", "driver")
+        replacedHelper = true
+        replacing = true
+        registerAgain(tries: 8)
+    }
+
+    /// macOS refuses ("Operation not permitted") until the old job is fully gone.
+    private func registerAgain(tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            do { try self.register() } catch {
+                if tries > 1, self.install != .requiresApproval { return self.registerAgain(tries: tries - 1) }
+                Log.info("helper registration: \(error)", "driver")
+            }
+            UserDefaults.standard.removeObject(forKey: Self.replacingKey)
+            self.replacing = false
+            self.scheduleRetry(after: 0.5)
+        }
     }
 
     func disconnect() {

@@ -10,8 +10,45 @@ enum DriverChecks {
         ("driver pipeline: remaps per keyboard, media keys, swallowed keys", remaps),
         ("driver pipeline: nothing stays down", hygiene),
         ("driver pipeline: built-in top row sends media keys, fn sends F-keys", functionKeys),
+        ("helper watch: lets go when Bosun or the main thread stalls, not after a pause", watchRules),
+        ("helper watch: its thread reports a stuck main thread", watchThread),
         ("built-in keyboards on this Mac have an F-key table", builtInTables),
     ]
+
+    private static func watchRules() -> String? {
+        func run(_ seconds: Int, ping: Bool, beat: Bool, grabbing: Bool = true) -> WatchState.Verdict {
+            var state = WatchState(now: 100, timeout: 3, maxGap: 1.5)
+            var verdict = WatchState.Verdict.fine
+            for step in 1...(seconds * 2) {
+                let now = 100 + Double(step) / 2
+                if ping { state.ping(now) }
+                if beat { state.beat(now) }
+                verdict = state.check(now, grabbing: grabbing)
+            }
+            return verdict
+        }
+        if run(10, ping: true, beat: true) != .fine { return "stalled while both answer" }
+        if run(3, ping: false, beat: true) != .fine { return "gave up on Bosun too early" }
+        if run(4, ping: false, beat: true) != .appStalled { return "missed a silent Bosun" }
+        if run(4, ping: true, beat: false) != .mainStalled { return "missed a stuck main thread" }
+        if run(4, ping: false, beat: false, grabbing: false) != .fine { return "acted without holding keyboards" }
+        // The whole process was held up for 28 s: a fresh start, then the usual limit.
+        var state = WatchState(now: 100, timeout: 3, maxGap: 1.5)
+        if state.check(128, grabbing: true) != .fine { return "acted right after a pause" }
+        for step in 1...6 where state.check(128 + Double(step) / 2, grabbing: true) != .fine { return "no grace after a pause" }
+        if state.check(131.5, grabbing: true) != .mainStalled { return "never acted after a pause" }
+        return nil
+    }
+
+    private static func watchThread() -> String? {
+        let stalled = DispatchSemaphore(value: 0)
+        let watch = KeyboardWatch(timeout: 0.3, interval: 0.05) { if $0 == .mainStalled { stalled.signal() } }
+        watch.setGrabbing(true)
+        watch.start()
+        defer { watch.stop() }
+        // This thread now blocks without a beat, like a stuck main thread.
+        return stalled.wait(timeout: .now() + 3) == .success ? nil : "no report within 3 s"
+    }
 
     /// The rules as stored on this Mac (keyboard.ruleset, version 2).
     static let userRuleset = #"{"rules":[{"enabled":true,"id":"rctrl-to-fn","name":"Right Control → fn","remap":{"from":"right_control","to":"fn"},"type":"remap"},{"enabled":true,"hold":{"alone":"normal","apps":{"apps":[],"mode":"all"},"holdAfterThreshold":false,"holdMods":[],"mappings":[{"from":{"key":"w","mods":[]},"id":"315DFF02-5DBB-490A-9AB5-8913698E489E","to":{"key":"up_arrow","mods":["control"]}},{"from":{"key":"a","mods":[]},"id":"B5F533CB-7AE5-4A8C-B766-59C15942D35B","to":{"key":"left_arrow","mods":["control"]}},{"from":{"key":"s","mods":[]},"id":"CBFCF6C0-B8DD-4228-B90D-94F939CC565B","to":{"key":"down_arrow","mods":["control"]}},{"from":{"key":"d","mods":[]},"id":"3FBCB18F-6C8F-4958-AC43-1A6D571470B0","to":{"key":"right_arrow","mods":["control"]}}],"tap":{"mods":[]},"thresholdMs":300,"trigger":"caps_lock"},"id":"caps-wasd","name":"Caps Lock + W A S D → arrows","type":"hold"}],"version":2}"#

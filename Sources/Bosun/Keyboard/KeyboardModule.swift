@@ -109,6 +109,7 @@ final class KeyboardModule: ObservableObject, BosunModule {
         tap.setFrontApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         driver.setFrontApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         driverSuspended = false
+        driver.finishReplacement()
         let center = NSWorkspace.shared.notificationCenter
         observers = [
             center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in

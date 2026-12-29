@@ -6,6 +6,14 @@
     <string>local.jinqiu.Bosun.helper</string>
     <key>BundleProgram</key>
     <string>Contents/MacOS/BosunHelper</string>
+    <!-- Without this launchd runs the helper at a low priority, and typing stalls under load. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>KeepAlive</key>
+    <dict>
+        <key>Crashed</key>
+        <true/>
+    </dict>
     <key>MachServices</key>
     <dict>
         <key>local.jinqiu.Bosun.helper</key>

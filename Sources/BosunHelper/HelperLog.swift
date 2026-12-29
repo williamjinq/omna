@@ -15,8 +15,17 @@ enum HelperLog {
 
     static func info(_ message: String) {
         let line = "\(formatter.string(from: Date())) \(message)\n"
-        FileHandle.standardError.write(Data(line.utf8))
-        queue.async { append(line) }
+        queue.async {
+            FileHandle.standardError.write(Data(line.utf8))
+            append(line)
+        }
+    }
+
+    /// Waits for queued lines, but not for long: the disk may be what is stuck.
+    static func flush() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        _ = done.wait(timeout: .now() + 0.3)
     }
 
     private static func append(_ line: String) {

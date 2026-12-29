@@ -4,6 +4,7 @@ import IOKit.hid
 import VHIDClient
 
 /// Everything runs on the main queue; XPC and driver callbacks hop onto it.
+/// Only the watch over the heartbeat has a thread of its own.
 final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     private var status = HelperStatus()
     private var connection: NSXPCConnection?
@@ -15,8 +16,10 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
                                        onChange: { [weak self] in self?.grabbedChanged() })
     private var wantGrab = false
     private var excluded: Set<String> = []
-    private var lastPing = Date()
+    private lazy var watch = KeyboardWatch(timeout: HelperConstants.heartbeatTimeout) { [weak self] in self?.stalled($0) }
     private var heartbeat: Timer?
+    private let accessQueue = DispatchQueue(label: "bosun.helper.access", qos: .utility)
+    private var checkingAccess = false
     private var daemon: Process?
     private var lastDaemonSpawn = Date.distantPast
     private var serviceStarted = false
@@ -30,9 +33,11 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
         HelperLog.info("driver package \(status.daemonVersion ?? "missing"); input monitoring \(status.inputAccess ? "granted" : "not granted")")
         startService()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        watch.start()
     }
 
     func shutdown() {
+        watch.stop()
         hardware.restore("the helper is stopping")
         grabber.releaseAll()
         bvhid_reset()
@@ -91,17 +96,17 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
 
     func hello(version: Int, reply: @escaping (Int, Data) -> Void) {
         let caller = NSXPCConnection.current()
+        watch.ping()
         DispatchQueue.main.async {
             self.claim(caller)
-            self.lastPing = Date()
             self.refreshPassiveStatus()
             reply(HelperConstants.version, self.status.encoded())
         }
     }
 
     func setGrab(_ enabled: Bool, excluded: [String], reply: @escaping (Data) -> Void) {
+        watch.ping()
         DispatchQueue.main.async {
-            self.lastPing = Date()
             self.wantGrab = enabled
             self.excluded = Set(excluded)
             self.status.released = nil
@@ -129,9 +134,8 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
         }
     }
 
-    func ping() {
-        DispatchQueue.main.async { self.lastPing = Date() }
-    }
+    /// Noted right on the XPC queue: a busy main thread is not Bosun's silence.
+    func ping() { watch.ping() }
 
     func setCapsLockLED(_ on: Bool) {
         DispatchQueue.main.async { self.grabber.setCapsLockLED(on) }
@@ -141,7 +145,9 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
         DispatchQueue.main.async {
             HelperLog.info("Bosun asked the helper to quit")
             self.shutdown()
-            exit(0)
+            HelperLog.flush()
+            // Not exit(): the vendored client's static destructors abort.
+            _exit(0)
         }
     }
 
@@ -171,6 +177,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
 
     private func grabbedChanged() {
         status.grabbing = grabber.isGrabbing
+        watch.setGrabbing(grabber.isGrabbing)
         status.grabbed = grabber.grabbedDevices
         pushStatus()
     }
@@ -181,17 +188,42 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     }
 
     private func tick() {
+        watch.beat()
         hardware.tick()
-        if grabber.isGrabbing, Date().timeIntervalSince(lastPing) > HelperConstants.heartbeatTimeout {
-            release("Bosun stopped responding")
-        }
-        let access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-        if access != status.inputAccess {
-            status.inputAccess = access
-            HelperLog.info("input monitoring \(access ? "granted" : "revoked")")
-            syncGrab()
-        }
+        checkAccess()
         if !status.serviceConnected { ensureDaemon() }
+    }
+
+    /// Asks another process (tccd) and waits for it, so never on the main thread.
+    private func checkAccess() {
+        guard !checkingAccess else { return }
+        checkingAccess = true
+        accessQueue.async {
+            let access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+            DispatchQueue.main.async {
+                self.checkingAccess = false
+                guard access != self.status.inputAccess else { return }
+                self.status.inputAccess = access
+                HelperLog.info("input monitoring \(access ? "granted" : "revoked")")
+                self.syncGrab()
+            }
+        }
+    }
+
+    /// On the watch thread.
+    private func stalled(_ verdict: WatchState.Verdict) {
+        switch verdict {
+        case .fine: break
+        case .appStalled:
+            DispatchQueue.main.async { self.release("Bosun stopped responding") }
+        case .mainStalled:
+            // The main thread cannot release anything now, but macOS takes the
+            // keyboards back the moment this process ends. Crashing makes launchd
+            // start the helper again and leaves a report of where it was stuck.
+            HelperLog.info("main thread stuck; ending the helper to free the keyboards")
+            HelperLog.flush()
+            abort()
+        }
     }
 
     // MARK: Virtual HID service
