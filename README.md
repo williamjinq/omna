@@ -21,7 +21,7 @@ Each module can be switched off, and undoes its system changes when it stops.
 | **Displays** | Brightness, contrast, volume and input of external displays over DDC, from sliders or the keyboard's own keys. Disconnects a display without unplugging it. |
 | **Sound** | Output, input and sample rate, plus volume, mute, boost and output device for each app. No audio driver. |
 | **Keyboard** | Key remaps, shortcuts, layers, tap/hold keys and a Hyper key. Imports Karabiner-Elements rules. Can turn off the built-in keyboard while an external one is connected, and cut files in Finder with ⌘X. |
-| **Tools** | Keep Awake, Hide Desktop, Clean Screen, fan speed, low latency Wi-Fi (pauses AirDrop), and a notice when an app starts using the camera or microphone. |
+| **Tools** | Keep Awake, Hide Desktop, Clean Screen, Lock Keyboard, fan speed, low latency Wi-Fi (pauses AirDrop), and a notice when an app starts using the camera or microphone. |
 | **Cleanup** | Finds developer, AI tool and app caches, and leftover app updates. Skips anything in use and moves only what you select to the Trash. |
 
 <p align="center">
@@ -60,7 +60,7 @@ macOS asks for each one separately. Leave out what you do not use.
 
 | Permission | Used for |
 | --- | --- |
-| Accessibility | Shortcuts and layers, display keys, ⌘X in Finder, locking the keyboard in Clean Screen |
+| Accessibility | Shortcuts and layers, display keys, ⌘X in Finder, Clean Screen and Lock Keyboard |
 | System Audio Recording | Volume of individual apps. Nothing is recorded. |
 | Microphone | Input level meter |
 | Location | Sunrise and sunset times. You can type coordinates instead. |

@@ -10,6 +10,7 @@ final class ToolsModule: ObservableObject, BosunModule {
 
     let awake = KeepAwake()
     let desktop = DesktopHide()
+    let keyboardLock = KeyboardLock()
     let use = DeviceUse()
     let hardware = Hardware()
 
@@ -17,6 +18,7 @@ final class ToolsModule: ObservableObject, BosunModule {
 
     func stop() {
         CleanScreen.shared.end()
+        keyboardLock.stop()
         awake.stop()
         desktop.setHidden(false)
         use.stop()

@@ -2,19 +2,15 @@ import AppKit
 import SwiftUI
 
 /// Fills every display with a plain color and ignores the keyboard, so both can
-/// be wiped. Ends when Esc is held, or by itself after five minutes.
+/// be wiped. Ends when Esc is pressed, or by itself after five minutes.
 @MainActor
 final class CleanScreen {
     static let shared = CleanScreen()
-    static let holdSeconds = 2.0
     static let limit: TimeInterval = 300
-    private static let escape: Int64 = 53
 
     private var windows: [NSWindow] = []
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private let block = KeyBlock()
     private var monitor: Any?
-    private var holdTimer: Timer?
     private var limitTimer: Timer?
     private var screenObserver: NSObjectProtocol?
 
@@ -22,15 +18,15 @@ final class CleanScreen {
 
     func begin() {
         guard !isActive else { return }
-        let locked = installTap()
-        if !locked {
-            // Without Accessibility keys cannot be swallowed, only watched here.
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-                MainActor.assumeIsolated {
-                    self?.key(Int64(event.keyCode), down: event.type == .keyDown, isRepeat: event.type == .keyDown && event.isARepeat)
-                }
-                return nil
+        block.onEscape = { [weak self] in self?.escapePressed() }
+        let locked = block.start()
+        // Sees Esc when the tap does not: without Accessibility, or while an
+        // app has secure input on.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.block.handle(event.type == .keyUp ? .keyUp : .keyDown, keycode: Int64(event.keyCode))
             }
+            return nil
         }
         cover()
         screenObserver = NotificationCenter.default.addObserver(
@@ -46,23 +42,21 @@ final class CleanScreen {
 
     func end() {
         guard isActive else { return }
-        holdTimer?.invalidate(); holdTimer = nil
         limitTimer?.invalidate(); limitTimer = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-            CFMachPortInvalidate(tap)
-        }
-        tap = nil
-        source = nil
+        block.stop()
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         windows.forEach { $0.orderOut(nil) }
         windows = []
         NSCursor.unhide()
         Log.info("clean screen off", "tools")
+    }
+
+    /// Next turn of the run loop: `end()` tears down the tap that is calling.
+    private func escapePressed() {
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.end() } }
     }
 
     private func cover() {
@@ -83,53 +77,9 @@ final class CleanScreen {
         windows.first?.makeKey()
     }
 
-    /// Esc has to be held on its own clock: other keys may be pressed meanwhile.
-    fileprivate func key(_ code: Int64, down: Bool, isRepeat: Bool) {
-        guard code == Self.escape, !isRepeat else { return }
-        holdTimer?.invalidate()
-        holdTimer = nil
-        guard down else { return }
-        let timer = Timer(timeInterval: Self.holdSeconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.end() } }
-        RunLoop.main.add(timer, forMode: .common)
-        holdTimer = timer
-    }
-
-    fileprivate func reenableTap() {
-        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-    }
-
-    private func installTap() -> Bool {
-        // 14 = system-defined events: brightness, volume and media keys.
-        let mask = [CGEventType.keyDown.rawValue, CGEventType.keyUp.rawValue, CGEventType.flagsChanged.rawValue, 14]
-            .reduce(CGEventMask(0)) { $0 | 1 << CGEventMask($1) }
-        guard let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                           eventsOfInterest: mask, callback: cleanScreenTap, userInfo: nil),
-              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { return false }
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        tap = port
-        self.source = source
-        return true
-    }
-
     private final class CoverWindow: NSWindow {
         override var canBecomeKey: Bool { true }
     }
-}
-
-/// Runs on the main run loop, where its source was added.
-private func cleanScreenTap(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
-                            refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-    let code = event.getIntegerValueField(.keyboardEventKeycode)
-    let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-    MainActor.assumeIsolated {
-        switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput: CleanScreen.shared.reenableTap()
-        case .keyDown: CleanScreen.shared.key(code, down: true, isRepeat: isRepeat)
-        case .keyUp: CleanScreen.shared.key(code, down: false, isRepeat: false)
-        default: break
-        }
-    }
-    return nil
 }
 
 /// Shown for a few seconds, then the screen is plain.
@@ -138,7 +88,7 @@ private struct CleanScreenHint: View {
     @State private var visible = true
 
     var body: some View {
-        Text("Hold Esc to exit")
+        Text("Press Esc to exit")
             .font(.title3)
             .foregroundStyle(white ? Color.black.opacity(0.6) : Color.white.opacity(0.6))
             .opacity(visible ? 1 : 0)

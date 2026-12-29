@@ -11,7 +11,8 @@ struct ToolsSection: View {
                 AwakeTile(awake: module.awake)
                 DesktopTile(desktop: module.desktop)
                 HardwareTiles(hardware: module.hardware)
-                ToolTile("Clean Screen", symbol: "drop.fill", status: "Locks the keyboard") { CleanScreen.shared.begin() }
+                ToolTile("Clean Screen", symbol: "drop.fill", status: "Esc to exit") { CleanScreen.shared.begin() }
+                KeyboardLockTile(lock: module.keyboardLock)
                 ToolTile("Clean Up Disk", symbol: "trash.fill", status: "Caches") { SettingsWindow.show(.cleanup) }
             }
             HardwareProblem(hardware: module.hardware)
@@ -139,6 +140,17 @@ private struct DesktopTile: View {
     }
 }
 
+private struct KeyboardLockTile: View {
+    @ObservedObject var lock: KeyboardLock
+
+    var body: some View {
+        ToolTile("Lock Keyboard", symbol: "keyboard.fill", status: lock.isOn ? "On" : "Off", isOn: lock.isOn) {
+            lock.isOn ? lock.stop() : lock.start()
+        }
+        .help("Ignores every key so the keyboard can be wiped")
+    }
+}
+
 private struct HardwareTiles: View {
     @ObservedObject var hardware: Hardware
     @State private var hovering = false
@@ -228,7 +240,7 @@ struct ToolsSettings: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 if !Accessibility.isTrusted {
-                    NoticeRow("exclamationmark.triangle.fill", .orange, "Allow Accessibility to lock the keyboard while wiping") {
+                    NoticeRow("exclamationmark.triangle.fill", .orange, "Allow Accessibility to lock the keyboard while cleaning") {
                         Button("Open Settings") { Accessibility.prompt(); Accessibility.openSettings() }
                     }
                 }

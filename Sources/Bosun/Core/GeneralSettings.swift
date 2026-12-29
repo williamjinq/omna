@@ -164,7 +164,7 @@ final class PermissionCenter: ObservableObject {
         readNotificationStatus()
         items = [
             PermissionItem(kind: .accessibility, title: "Accessibility", symbol: "accessibility",
-                           purpose: "Shortcuts, layers, display keys and Clean Screen",
+                           purpose: "Shortcuts, layers, display keys, Clean Screen and Lock Keyboard",
                            status: Accessibility.isTrusted ? .granted : .denied),
             PermissionItem(kind: .audioCapture, title: "System Audio Recording", symbol: "waveform",
                            purpose: "Volume of individual apps. Nothing is recorded.",

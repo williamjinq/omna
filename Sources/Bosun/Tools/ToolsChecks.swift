@@ -27,6 +27,18 @@ enum ToolsChecks {
                 return held() ? "still held" : nil
             }
         }),
+        ("tools: one press of Esc ends the clean screen, other keys do not", {
+            MainActor.assumeIsolated {
+                let block = KeyBlock()
+                var ended = 0
+                block.onEscape = { ended += 1 }
+                block.handle(.keyDown, keycode: 0); block.handle(.keyUp, keycode: 0)
+                block.handle(.keyDown, keycode: 53)
+                if ended != 0 { return "ended early" }
+                block.handle(.keyUp, keycode: 53)
+                return ended == 1 ? nil : "ended \(ended) times"
+            }
+        }),
         ("tools: microphone and camera notifications", {
             let zoom = DeviceUse.App(id: "zoom", name: "Zoom"), memo = DeviceUse.App(id: "memo", name: "Memos")
             let events = DeviceUse.started(before: ([zoom], []), now: ([zoom, memo], ["FaceTime HD"]), muted: [])
