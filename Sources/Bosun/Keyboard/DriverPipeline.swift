@@ -29,6 +29,10 @@ struct DriverPipeline {
 
     private(set) var config = Config()
     var app: String?
+    /// Replaceable so the pipeline can be checked without a Finder.
+    var finderCut: (UInt16, Mods, String?) -> KeyEngine.Action? = {
+        FinderCut.shared.action(keycode: $0, mods: $1, app: $2)
+    }
 
     private var state = KeyEngine.State()
     /// What each physical key (device + usage) turned into when it went down.
@@ -97,7 +101,9 @@ struct DriverPipeline {
                 key: target, down: input.pressed, isModifier: true, into: &effects)
         } else if let keycode = KeyCatalog.key(usage: target)?.keycode {
             let flags = physicalFlags() | KeyCatalog.intrinsicFlags(keycode: keycode)
-            run(.init(kind: input.pressed ? .keyDown : .keyUp, keycode: keycode, flags: flags, timeMs: time, app: app),
+            var event = KeyEngine.Input(kind: input.pressed ? .keyDown : .keyUp, keycode: keycode, flags: flags, timeMs: time, app: app)
+            if input.pressed, config.engine.finderCut { event.fallback = finderCut(keycode, Mods(flags: flags), app) }
+            run(event,
                 key: target, down: input.pressed, isModifier: false, into: &effects)
         } else {
             // No virtual keycode (media keys, F21–F24…): straight through.

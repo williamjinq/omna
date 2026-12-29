@@ -22,7 +22,7 @@ let package = Package(
         // Root launch daemon: takes over keyboards and types through the virtual keyboard.
         .executableTarget(
             name: "BosunHelper",
-            dependencies: ["VHIDClient", "BosunHelperKit"],
+            dependencies: ["VHIDClient", "BosunHelperKit", "CBridge"],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.linkedFramework("IOKit")]
         ),

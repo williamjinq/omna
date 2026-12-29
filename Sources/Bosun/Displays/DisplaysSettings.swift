@@ -4,52 +4,12 @@ struct DisplaysSettings: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            KeysGroup(module: module)
-            ShortcutsGroup(module: module)
-            AutomationGroup(module: module)
+        VStack(alignment: .leading, spacing: 22) {
             DisplaysGroup(module: module)
+            KeysGroup(module: module)
+            AutomationGroup(module: module)
+            ShortcutsGroup(module: module)
         }
-    }
-}
-
-// MARK: - Building blocks
-
-private struct SettingsGroup<Content: View>: View {
-    let title: String
-    var footnote: String?
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-            if let footnote { Note(footnote) }
-        }
-    }
-}
-
-private struct Row<Content: View>: View {
-    let label: String
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-            Spacer(minLength: 12)
-            content()
-        }
-    }
-}
-
-private struct Note: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -75,11 +35,15 @@ private struct KeysGroup: View {
 
     var body: some View {
         let config = module.config
-        SettingsGroup(title: "Keyboard") {
-            Toggle("Control external displays with the brightness keys", isOn: module.binding(\.brightnessKeys))
-            Note("Off: the brightness keys change the built-in display only, as macOS does. On: Bosun takes the keys when they point at an external display and sets its brightness over DDC. The built-in display is always left to macOS.")
+        SettingsCard("Brightness and volume keys", info: "Hold ⌥⇧ for quarter steps. Hold ⌃⌥⌘ with the brightness keys to change contrast. The built-in display and outputs macOS can control are left to macOS.") {
+            if config.brightnessKeys || config.volumeKeys, module.isRunning { KeyStatusRow(module: module) }
+            if config.brightnessKeys || config.volumeKeys,
+               NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "MonitorControl" }) {
+                NoticeRow("exclamationmark.triangle.fill", .orange, "MonitorControl handles the same keys. Quit it, or each press applies twice.")
+            }
+            SwitchRow("Brightness keys control external displays", isOn: module.binding(\.brightnessKeys))
             if config.brightnessKeys {
-                Row(label: "Brightness keys act on") {
+                SettingRow("Brightness keys act on") {
                     Picker("Brightness keys act on", selection: module.binding(\.brightnessTarget)) {
                         ForEach(DisplayKeyTarget.allCases) { Text($0.label).tag($0) }
                     }
@@ -88,15 +52,11 @@ private struct KeysGroup: View {
                 if config.brightnessTarget == .chosen {
                     DisplayPicker(label: "Display", displays: externals, selection: module.binding(\.brightnessChosen))
                 }
-                Toggle("Also use F14 and F15 as brightness keys", isOn: module.binding(\.alternateBrightnessKeys))
+                SwitchRow("F14 and F15 are brightness keys too", isOn: module.binding(\.alternateBrightnessKeys))
             }
-
-            Divider()
-
-            Toggle("Control display speakers with the volume keys", isOn: module.binding(\.volumeKeys))
-            Note("macOS cannot change the volume of a monitor's own speakers. With this on, Bosun takes the volume and mute keys while such a monitor is the sound output and sets its volume over DDC. With any other output the keys work as usual.")
+            SwitchRow("Volume keys control display speakers", detail: config.volumeKeys ? volumeStatus : nil, isOn: module.binding(\.volumeKeys))
             if config.volumeKeys {
-                Row(label: "Volume keys act on") {
+                SettingRow("Volume keys act on") {
                     Picker("Volume keys act on", selection: module.binding(\.volumeTarget)) {
                         ForEach(DisplayVolumeTarget.allCases) { Text($0.label).tag($0) }
                     }
@@ -105,22 +65,9 @@ private struct KeysGroup: View {
                 if config.volumeTarget == .chosen {
                     DisplayPicker(label: "Display", displays: externals.filter { $0.volume != nil }, selection: module.binding(\.volumeChosen))
                 }
-                Toggle("Take the volume keys even when macOS can control the output", isOn: module.binding(\.volumeAlways))
-                Note(volumeStatus)
+                SwitchRow("Even when macOS can control the output", isOn: module.binding(\.volumeAlways))
             }
-
-            if config.brightnessKeys || config.volumeKeys {
-                Divider()
-                KeyStatusRow(module: module)
-                if NSWorkspace.shared.runningApplications.contains(where: { $0.localizedName == "MonitorControl" }) {
-                    Label("MonitorControl is running and handles the same keys. Quit it, or each press will be applied twice.",
-                          systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                }
-            }
-
-            Divider()
-
-            Row(label: "Step size") {
+            SettingRow("Step size") {
                 Picker("Step size", selection: module.binding(\.stepPercent)) {
                     Text("16 steps, like macOS").tag(6.25)
                     Text("10%").tag(10.0)
@@ -130,24 +77,21 @@ private struct KeysGroup: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            Row(label: "On-screen display") {
+            SettingRow("On-screen display") {
                 Picker("On-screen display", selection: module.binding(\.osd)) {
                     ForEach(DisplayOSDStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .labelsHidden().fixedSize()
             }
-            Toggle("Change brightness gradually when a key is pressed", isOn: module.binding(\.smooth))
-            Note("Hold ⌥⇧ for quarter steps. ⌃⌥⌘ with the brightness keys changes contrast. Step size and on-screen display also apply to the custom shortcuts below.")
+            SwitchRow("Change brightness gradually", isOn: module.binding(\.smooth))
         }
     }
 
     private var volumeStatus: String {
-        guard let output = module.soundOutput else { return "No sound output found." }
+        guard let output = module.soundOutput else { return "No sound output found" }
         let targets = module.volumeKeyTargets
-        if targets.isEmpty {
-            return "Sound output is \"\(output.name)\": volume keys are left to macOS."
-        }
-        return "Sound output is \"\(output.name)\": volume keys control \(targets.joined(separator: ", "))."
+        if targets.isEmpty { return "\(output.name) is left to macOS" }
+        return "Now controlling \(targets.joined(separator: ", "))"
     }
 }
 
@@ -157,23 +101,16 @@ private struct KeyStatusRow: View {
     var body: some View {
         switch module.keyStatus {
         case .active:
-            Label("Listening for keys", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            NoticeRow("checkmark.circle.fill", .green, "Listening for keys")
         case .nothingToControl:
-            Label("Waiting: no connected display has a control these keys could drive", systemImage: "pause.circle")
-                .foregroundStyle(.secondary)
+            NoticeRow("pause.circle.fill", .secondary, "No connected display has a control these keys could drive")
         case .needsAccessibility:
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Bosun needs Accessibility access to see these keys", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Note("Until access is granted the keys keep working as usual and only the sliders and custom shortcuts control external displays.")
-                HStack {
-                    Button("Request Access") { Accessibility.prompt() }
-                    Button("Open Accessibility Settings") { Accessibility.openSettings() }
-                    Button("Check Again") { module.updateKeyHandling() }
-                }
+            NoticeRow("exclamationmark.triangle.fill", .orange, "Omna needs Accessibility access to see these keys") {
+                Button("Allow…") { Accessibility.prompt(); Accessibility.openSettings() }
+                Button("Check Again") { module.updateKeyHandling() }
             }
         case .off:
-            Label("Displays is turned off, so no keys are intercepted", systemImage: "pause.circle").foregroundStyle(.secondary)
+            EmptyView()
         }
     }
 }
@@ -184,7 +121,7 @@ private struct DisplayPicker: View {
     @Binding var selection: String?
 
     var body: some View {
-        Row(label: label) {
+        SettingRow(label) {
             Picker(label, selection: $selection) {
                 Text("Choose…").tag(String?.none)
                 ForEach(displays) { Text($0.name).tag(String?.some($0.key)) }
@@ -203,12 +140,11 @@ private struct ShortcutsGroup: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        SettingsGroup(title: "Custom shortcuts",
-              footnote: "For keyboards without brightness or volume keys. These work without Accessibility access and act on the same displays as the keys above; here the built-in display is adjusted too when it is the target.") {
+        SettingsCard("Shortcuts") {
             ForEach(DisplayKeyAction.allCases, id: \.self) { action in
-                Row(label: action.label) {
+                SettingRow(action.label) {
                     if module.shortcutFailures.contains(action) {
-                        Text("In use by another app").font(.caption).foregroundStyle(.orange)
+                        Text("In use by another app").font(.system(size: 11)).foregroundStyle(.orange)
                     }
                     ShortcutRecorder(name: action.label, shortcut: Binding(
                         get: { module.config.shortcuts[action.rawValue] },
@@ -228,18 +164,17 @@ private struct ShortcutRecorder: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Button(recording ? "Press keys…" : shortcut?.label ?? "Record") {
-                recording ? stopRecording() : startRecording()
-            }
-            .frame(minWidth: 110)
-            .accessibilityLabel("\(name) shortcut")
-            .accessibilityValue(recording ? "Recording" : shortcut?.label ?? "None")
             Button { shortcut = nil } label: { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain).foregroundStyle(.tertiary)
                 .opacity(shortcut == nil || recording ? 0 : 1)
                 .disabled(shortcut == nil || recording)
                 .help("Remove shortcut")
                 .accessibilityLabel("Remove \(name) shortcut")
+            Button { recording ? stopRecording() : startRecording() } label: {
+                Text(recording ? "Press keys…" : shortcut?.label ?? "Record").frame(minWidth: 84)
+            }
+            .accessibilityLabel("\(name) shortcut")
+            .accessibilityValue(recording ? "Recording" : shortcut?.label ?? "None")
         }
         .onDisappear { stopRecording() }
     }
@@ -290,18 +225,13 @@ private struct AutomationGroup: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        SettingsGroup(title: "Automation") {
-            Toggle("External displays follow the built-in display's brightness", isOn: module.binding(\.syncEnabled))
-            Note("Ambient-light changes and the built-in brightness keys carry over. Each display can be offset or excluded below; moving a following display's slider changes its offset.")
-            if module.config.syncEnabled, !module.displays.contains(where: { $0.isBuiltIn && $0.control == .native }) {
-                Note("No built-in display is active right now, so nothing is being followed.")
-            }
-            Divider()
-            Toggle("Restore brightness and contrast on launch, wake and reconnect", isOn: module.binding(\.restore))
-            Note("Off: Bosun shows whatever the display reports. On: Bosun writes back the last values it knew, for displays that forget their settings or come back from sleep changed.")
-            Divider()
-            Toggle("Reconnect disconnected displays when Bosun quits", isOn: module.binding(\.reconnectOnQuit))
-            Note("Also when Displays is turned off, and at the next launch after a crash. Logging out or restarting always reconnects them.")
+        SettingsCard("Automation") {
+            SwitchRow("External displays follow the built-in display",
+                      detail: module.config.syncEnabled && !module.displays.contains(where: { $0.isBuiltIn && $0.control == .native })
+                          ? "No built-in display is active right now" : nil,
+                      isOn: module.binding(\.syncEnabled))
+            SwitchRow("Restore brightness and contrast", detail: "On launch, wake and reconnect", isOn: module.binding(\.restore))
+            SwitchRow("Reconnect disconnected displays when Omna quits", isOn: module.binding(\.reconnectOnQuit))
         }
     }
 }
@@ -312,20 +242,15 @@ private struct DisplaysGroup: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if module.displays.isEmpty {
-                SettingsGroup(title: "Displays") {
-                    Text(module.isRunning ? "No displays found." : "Turn Displays on to see the connected displays.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            ForEach(module.displays) { display in
-                DisplayCard(module: module, display: display, prefs: module.config.prefs(display.key))
-            }
-            ForEach(module.disconnected) { display in
-                SettingsGroup(title: display.name) {
-                    DisconnectedRow(module: module, display: display)
-                    Note("Plugged in but taken out of the arrangement: macOS does not draw to it, and power and USB over the cable keep working.")
+        ForEach(module.displays) { display in
+            DisplayCard(module: module, display: display, prefs: module.config.prefs(display.key))
+        }
+        if !module.disconnected.isEmpty {
+            SettingsCard("Disconnected") {
+                ForEach(module.disconnected) { display in
+                    SettingRow(display.name) {
+                        Button("Reconnect") { module.reconnect(display.id) }.accessibilityLabel("Reconnect \(display.name)")
+                    }
                 }
             }
         }
@@ -340,41 +265,18 @@ private struct DisplayCard: View {
     private var key: String { display.key }
 
     var body: some View {
-        SettingsGroup(title: display.name) {
-            Row(label: status) {
-                Toggle("Control this display", isOn: module.binding(key, \.enabled))
-                    .toggleStyle(.switch).controlSize(.mini).controlSize(.small)
-            }
-            .foregroundStyle(.secondary)
-
-            if DisplayEnabler.isAvailable {
-                Row(label: "Disconnect without unplugging") {
-                    Button("Disconnect") { module.disconnect(display.id) }
-                        .controlSize(.small)
-                        .disabled(!module.canDisconnect(display.id))
-                        .accessibilityLabel("Disconnect \(display.name)")
-                }
-                Note(module.canDisconnect(display.id)
-                    ? (display.isBuiltIn
-                        ? "macOS stops drawing to the built-in screen and moves its windows to the other displays, as with the lid closed."
-                        : "macOS stops drawing to this display and moves its windows to the other screens, as if it were unplugged. Charging, USB and audio through the same cable keep working.")
-                    : "This is the only active display, so it cannot be disconnected.")
-            }
-
+        SettingsCard(display.name) {
+            Text(status).font(.system(size: 11)).foregroundStyle(.secondary)
+        } content: {
+            SwitchRow("Control this display", isOn: module.binding(key, \.enabled))
             if prefs.enabled {
-                Row(label: "Name") {
+                SettingRow("Name") {
                     TextField("Name", text: module.binding(key, \.friendlyName), prompt: Text(display.systemName))
-                        .textFieldStyle(.roundedBorder).frame(width: 220)
+                        .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 200)
                         .accessibilityLabel("\(display.systemName) name")
                 }
-
-                if display.control == .native {
-                    Note(display.isBuiltIn ? "Brightness is set through macOS. The brightness keys are never intercepted for this display."
-                                           : "This display is controlled through macOS rather than DDC.")
-                }
-
                 if display.control == .ddc {
-                    Row(label: "Show in the menu bar panel") {
+                    SettingRow("Show in the menu bar panel") {
                         HStack(spacing: 12) {
                             Toggle("Brightness", isOn: module.binding(key, \.showBrightness))
                             if display.contrast != nil { Toggle("Contrast", isOn: module.binding(key, \.showContrast)) }
@@ -383,58 +285,48 @@ private struct DisplayCard: View {
                         }
                         .toggleStyle(.checkbox)
                     }
-
                     ForEach(DisplayControl.allCases, id: \.self) { control in
                         if let deviceMax = display.deviceMax[control] {
                             ClampRow(module: module, display: display, control: control, deviceMax: Int(deviceMax))
                         }
                     }
-                    Note("Limits are raw DDC values. Raise a minimum if the picture goes black too early, lower a maximum if the top of the range does nothing.")
-
                     if let input = display.input {
-                        Row(label: "Input source") {
+                        SettingRow("Input source", detail: "Switch back with the display's own buttons") {
                             InputMenu(module: module, display: display, input: input).fixedSize()
                         }
-                        Note("Switching to another input takes the picture away from this Mac. Most displays then stop listening to it, so switch back with the display's own buttons.")
                     }
-
                     if display.volume != nil {
-                        Row(label: "Mute") {
-                            HStack {
-                                Text(muteDescription).foregroundStyle(.secondary)
-                                if prefs.muteSupport != .unknown {
-                                    Button("Test Again") { module.resetMuteSupport(key) }.controlSize(.small)
-                                }
+                        SettingRow("Mute", detail: muteDescription) {
+                            if prefs.muteSupport != .unknown {
+                                Button("Test Again") { module.resetMuteSupport(key) }
                             }
                         }
                     }
                 }
-
                 if !display.isBuiltIn, display.control != .native {
-                    Toggle(display.answersDDC ? "Dim further in software below the display's minimum brightness"
-                                              : "Dim this display in software",
-                           isOn: module.binding(key, \.softwareDimming))
-                    Note(display.answersDDC
-                        ? "The lowest quarter of the brightness slider then darkens the picture with a black overlay once the backlight is at its minimum."
-                        : "This display does not answer DDC. A black overlay darkens the picture instead; the backlight stays as it is.")
-
+                    SwitchRow(display.answersDDC ? "Dim below the display's minimum" : "Dim in software",
+                              isOn: module.binding(key, \.softwareDimming))
                     if module.config.syncEnabled, display.control != .none {
-                        Toggle("Follow the built-in display", isOn: module.binding(key, \.followBuiltIn))
+                        SwitchRow("Follow the built-in display", isOn: module.binding(key, \.followBuiltIn))
                         if prefs.followBuiltIn {
-                            Row(label: "Offset") {
-                                HStack {
-                                    Slider(value: module.binding(key, \.syncOffset), in: -0.5...0.5, step: 0.05)
-                                        .frame(width: 200)
-                                        .accessibilityLabel("\(display.name) brightness offset")
-                                    Text(String(format: "%+d%%", Int((prefs.syncOffset * 100).rounded())))
-                                        .monospacedDigit().frame(width: 44, alignment: .trailing)
-                                }
+                            SettingRow("Offset") {
+                                Slider(value: module.binding(key, \.syncOffset), in: -0.5...0.5, step: 0.05)
+                                    .frame(width: 200)
+                                    .accessibilityLabel("\(display.name) brightness offset")
+                                Text(String(format: "%+d%%", Int((prefs.syncOffset * 100).rounded())))
+                                    .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
                             }
                         }
                     }
                 }
-            } else {
-                Note("Bosun does not read from or write to this display, and the keys ignore it.")
+            }
+            if DisplayEnabler.isAvailable {
+                SettingRow("Disconnect without unplugging",
+                           detail: module.canDisconnect(display.id) ? nil : "This is the only active display") {
+                    Button("Disconnect") { module.disconnect(display.id) }
+                        .disabled(!module.canDisconnect(display.id))
+                        .accessibilityLabel("Disconnect \(display.name)")
+                }
             }
         }
     }
@@ -452,8 +344,8 @@ private struct DisplayCard: View {
     private var muteDescription: String {
         switch prefs.muteSupport {
         case .unknown: "Tested the first time you mute"
-        case .hardware: "Uses the display's mute"
-        case .fallback: "Sets volume to zero (the display has no working mute)"
+        case .hardware: "Uses the display's own mute"
+        case .fallback: "Sets the volume to zero"
         }
     }
 }
@@ -466,7 +358,7 @@ private struct ClampRow: View {
 
     var body: some View {
         let prefs = module.config.prefs(display.key)
-        Row(label: "\(control.label) range") {
+        SettingRow("\(control.label) range") {
             HStack(spacing: 6) {
                 field("minimum", value: prefs.clampMin[control.rawValue] ?? 0) { value in
                     module.updatePrefs(display.key) { $0.clampMin[control.rawValue] = value == 0 ? nil : value }

@@ -193,8 +193,8 @@ private struct HoldEditor: View {
             }
             if rule.trigger == "caps_lock" && rule.alone == .normal {
                 Hint(CapsLock.switchesInputSource
-                     ? "macOS is set to switch input sources with Caps Lock: a short press switches, a long press locks. Bosun re-creates this itself while the rule is on."
-                     : "A short press toggles Caps Lock as usual. Bosun re-creates this itself while the rule is on.")
+                     ? "macOS is set to switch input sources with Caps Lock: a short press switches, a long press locks. Omna re-creates this itself while the rule is on."
+                     : "A short press toggles Caps Lock as usual. Omna re-creates this itself while the rule is on.")
             }
             Field(label: "While held, acts as") {
                 ModifierToggles(mods: $rule.holdMods)

@@ -10,11 +10,12 @@ final class AppState: ObservableObject {
     let displays = DisplaysModule()
     let keyboard = KeyboardModule()
     let audio = AudioModule()
+    let tools = ToolsModule()
 
     @Published private(set) var enabled: [String: Bool] = [:]
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
-    var modules: [any BosunModule] { [monitor, tint, displays, audio, keyboard] }
+    var modules: [any BosunModule] { [monitor, tint, displays, audio, keyboard, tools] }
 
     private init() {
         let defaults = UserDefaults.standard

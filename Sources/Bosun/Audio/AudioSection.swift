@@ -18,36 +18,32 @@ struct AudioSection: View {
             DevicePickerRow(
                 label: "Input", devices: module.inputs, selection: module.defaultInput,
                 select: module.setDefaultInput)
-            Divider()
+            Rectangle().fill(Surface.line).frame(height: 0.5)
             HStack {
-                Text("Apps").foregroundStyle(.secondary)
+                Text(module.rows.isEmpty ? "No apps playing" : "Apps").foregroundStyle(.secondary)
                 Spacer()
                 PinMenu(module: module)
             }
             if !module.perAppAvailable {
                 CapturePermissionNote(module: module)
             }
-            if module.rows.isEmpty {
-                Text("No apps are playing audio")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(module.rows) { row in
-                    AppVolumeRow(module: module, row: row, nameWidth: 84)
-                }
+            ForEach(module.rows) { row in
+                AppVolumeRow(module: module, row: row, nameWidth: 84)
             }
         }
-        .font(.callout)
+        .font(.system(size: 12))
     }
 }
 
 struct CapturePermissionNote: View {
     @ObservedObject var module: AudioModule
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Per-app volume needs the System Audio Recording permission.")
+        HStack(spacing: 8) {
+            Text("App volume needs System Audio Recording")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open Privacy Settings…") { module.openCaptureSettings() }
+            Spacer(minLength: 4)
+            Button("Open Settings") { module.openCaptureSettings() }
                 .controlSize(.small)
         }
     }
@@ -175,7 +171,7 @@ struct PinMenu: View {
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowsMultipleSelection = true
-        panel.message = "Choose apps to keep in Bosun's Sound list"
+        panel.message = "Choose apps to keep in Omna's Sound list"
         panel.prompt = "Pin"
         // Not runModal(): that would spin the run loop inside a SwiftUI action.
         NSApp.activate(ignoringOtherApps: true)

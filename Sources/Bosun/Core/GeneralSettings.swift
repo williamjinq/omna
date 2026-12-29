@@ -8,35 +8,22 @@ struct GeneralSettings: View {
     @StateObject private var permissions = PermissionCenter()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             header
-            GeneralGroup("Modules") {
-                ForEach(Array(moduleRows.enumerated()), id: \.offset) { index, row in
-                    if index > 0 { Divider() }
-                    ModuleRow(state: state, module: row.module, tab: row.tab, summary: row.summary)
-                }
-            }
-            GeneralGroup("Permissions", footnote: "macOS asks for each of these separately. Bosun only needs the ones for the features you use; everything else keeps working without them.") {
-                ForEach(Array(permissions.items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider() }
-                    PermissionRow(item: item, center: permissions)
-                }
-            }
-            GeneralGroup("Menu bar icon") {
-                MenuBarIconPicker(icon: MenuBarIcon.shared)
-            }
-            GeneralGroup("Startup") {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Open Bosun at login")
-                        Text("Starts quietly in the menu bar.").font(.caption).foregroundStyle(.secondary)
+            SettingsCard("Modules") {
+                ForEach(state.modules, id: \.id) { module in
+                    if let tab = SettingsTab(moduleID: module.id) {
+                        ModuleRow(state: state, module: module, tab: tab)
                     }
-                    Spacer()
-                    Toggle("Open Bosun at login", isOn: Binding(
-                        get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
-                        .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                 }
-                .padding(.vertical, 2)
+            }
+            SettingsCard("Startup") {
+                SwitchRow("Open Omna at login", isOn: Binding(
+                    get: { state.launchAtLogin }, set: { state.setLaunchAtLogin($0) }))
+            }
+            MenuBarIconPicker(icon: MenuBarIcon.shared)
+            SettingsCard("Permissions") {
+                ForEach(permissions.items) { PermissionRow(item: $0, center: permissions) }
             }
         }
         .onAppear { permissions.startWatching() }
@@ -46,67 +33,15 @@ struct GeneralSettings: View {
     private var header: some View {
         HStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage)
-                .resizable().frame(width: 52, height: 52)
+                .resizable().interpolation(.high).frame(width: 72, height: 72)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Bosun").font(.title2.weight(.semibold))
-                Text("One menu bar item for system stats, displays, sound, screen color and keyboard.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Omna").font(.system(size: 24, weight: .semibold))
                 Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer()
         }
-    }
-
-    private var moduleRows: [(module: any BosunModule, tab: SettingsTab, summary: String)] {
-        [
-            (state.monitor, .system, "CPU, memory, disks, network, sensors and battery"),
-            (state.tint, .tint, "Warms the screen through the evening"),
-            (state.displays, .displays, "Brightness, contrast and volume of every display"),
-            (state.audio, .sound, "Devices and a volume for each app"),
-            (state.keyboard, .keyboard, "Key remaps, shortcuts and layers"),
-        ]
-    }
-}
-
-private struct GeneralGroup<Content: View>: View {
-    let title: String
-    var footnote: String?
-    @ViewBuilder var content: () -> Content
-
-    init(_ title: String, footnote: String? = nil, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.footnote = footnote
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            VStack(alignment: .leading, spacing: 8) { content() }
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-            if let footnote {
-                Text(footnote).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-private struct IconTile: View {
-    let symbol: String
-    var tint: Color = .accentColor
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
-            .frame(width: 24, height: 24)
-            .background(tint.gradient, in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityHidden(true)
     }
 }
 
@@ -114,25 +49,21 @@ private struct ModuleRow: View {
     @ObservedObject var state: AppState
     let module: any BosunModule
     let tab: SettingsTab
-    let summary: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: module.symbol, tint: state.isEnabled(module) ? .accentColor : .gray)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(module.title)
-                Text(summary).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Toggle(module.title, isOn: Binding(
-                get: { state.isEnabled(module) }, set: { state.setEnabled(module, $0) }))
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+        HStack(spacing: 10) {
             Button { SettingsWindow.show(tab) } label: {
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                HStack(spacing: 10) {
+                    IconTile(symbol: tab.symbol, tint: state.isEnabled(module) ? tab.tint : .gray)
+                    Text(tab.title)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless).foregroundStyle(.secondary)
-            .help("\(module.title) settings")
-            .accessibilityLabel("\(module.title) settings")
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(tab.title) settings")
+            MiniSwitch(module.title, isOn: Binding(
+                get: { state.isEnabled(module) }, set: { state.setEnabled(module, $0) }))
         }
     }
 }
@@ -142,24 +73,22 @@ private struct PermissionRow: View {
     let center: PermissionCenter
 
     var body: some View {
-        HStack(spacing: 12) {
-            IconTile(symbol: item.symbol, tint: item.status.color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                Text(item.purpose).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        SettingRow(item.title, detail: item.purpose) {
+            if item.status == .granted {
+                Label(item.status.label, systemImage: item.status.symbol)
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(.green)
+            } else {
+                if item.status == .denied {
+                    Text(item.status.label).font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+                }
+                if item.status == .notAsked, item.canRequest {
+                    Button("Allow…") { center.request(item.kind) }
+                        .accessibilityLabel("Allow \(item.title)")
+                } else {
+                    Button("Open Settings") { center.openSettings(item.kind) }
+                        .accessibilityLabel("Open \(item.title) in System Settings")
+                }
             }
-            Spacer(minLength: 8)
-            Label(item.status.label, systemImage: item.status.symbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(item.status.color)
-                .fixedSize()
-            if item.status == .notAsked, item.canRequest {
-                Button("Allow…") { center.request(item.kind) }.controlSize(.small)
-                    .accessibilityLabel("Allow \(item.title)")
-            }
-            Button("Open Settings") { center.openSettings(item.kind) }.controlSize(.small)
-                .accessibilityLabel("Open \(item.title) in System Settings")
         }
     }
 }
@@ -235,19 +164,19 @@ final class PermissionCenter: ObservableObject {
         readNotificationStatus()
         items = [
             PermissionItem(kind: .accessibility, title: "Accessibility", symbol: "accessibility",
-                           purpose: "Keyboard layers and shortcuts, and the brightness and volume keys for external displays.",
+                           purpose: "Shortcuts, layers, display keys and Clean Screen",
                            status: Accessibility.isTrusted ? .granted : .denied),
             PermissionItem(kind: .audioCapture, title: "System Audio Recording", symbol: "waveform",
-                           purpose: "Changing the volume of individual apps. Nothing is recorded.",
+                           purpose: "Volume of individual apps. Nothing is recorded.",
                            status: Self.audioCaptureStatus()),
             PermissionItem(kind: .microphone, title: "Microphone", symbol: "mic",
-                           purpose: "The input level meter in Sound settings.",
+                           purpose: "Input level meter",
                            status: Self.microphoneStatus(), canRequest: AudioMicAccess.canRequest),
             PermissionItem(kind: .location, title: "Location", symbol: "location",
-                           purpose: "Finding sunrise and sunset for Color Temperature. You can type coordinates instead.",
+                           purpose: "Sunrise and sunset times",
                            status: locationStatus(), canRequest: false),
             PermissionItem(kind: .notifications, title: "Notifications", symbol: "bell",
-                           purpose: "Optional alerts from System, such as high temperature or low disk space.",
+                           purpose: "System, camera and microphone alerts",
                            status: notificationStatus, canRequest: Self.isBundled),
         ]
     }

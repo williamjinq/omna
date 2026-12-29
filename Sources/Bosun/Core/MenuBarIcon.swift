@@ -1,18 +1,17 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The glyph shown in the menu bar: a system symbol (the default), the built-in
-/// ship's wheel, or an image the user picked.
+/// The glyph shown in the menu bar: Omna's own rings (the default), a system
+/// symbol, or an image the user picked.
 enum MenuBarIconChoice: Equatable {
     case symbol(String)
-    case wheel
+    case omna
     case custom
 
-    static let fallback = MenuBarIconChoice.symbol("circle.grid.2x2")
+    static let fallback = MenuBarIconChoice.omna
 
     init(stored: String?) {
         switch stored {
-        case "wheel": self = .wheel
         case "custom": self = .custom
         case let value? where value.hasPrefix("symbol:"): self = .symbol(String(value.dropFirst(7)))
         default: self = .fallback
@@ -22,7 +21,7 @@ enum MenuBarIconChoice: Equatable {
     var stored: String {
         switch self {
         case let .symbol(name): "symbol:\(name)"
-        case .wheel: "wheel"
+        case .omna: "omna"
         case .custom: "custom"
         }
     }
@@ -38,15 +37,11 @@ final class MenuBarIcon: ObservableObject {
 
     /// Symbols offered in the picker. Any other SF Symbol name can be typed in.
     static let gallery = [
-        "circle.grid.2x2", "circle.grid.2x2.fill", "square.grid.2x2", "square.grid.2x2.fill",
-        "circle.hexagongrid", "circle.hexagongrid.fill", "hexagon", "square.stack.3d.up",
-        "slider.vertical.3", "slider.horizontal.3", "switch.2", "togglepower",
-        "dial.low", "dial.medium", "gauge.with.dots.needle.33percent", "gauge.with.needle",
-        "command", "command.circle", "wrench.and.screwdriver", "gearshape.2",
-        "sailboat.fill", "ferry.fill", "lifepreserver", "safari",
-        "water.waves", "wind", "binoculars.fill", "scope",
-        "sparkle", "seal", "staroflife", "atom",
-        "target", "circle.circle", "smallcircle.filled.circle", "fish.fill",
+        "circle.grid.2x2", "circle.grid.2x2.fill", "square.grid.2x2", "circle.hexagongrid", "circle.hexagongrid.fill",
+        "square.stack.3d.up", "slider.vertical.3", "slider.horizontal.3", "switch.2", "togglepower",
+        "dial.medium", "gauge.with.needle", "command", "wrench.and.screwdriver", "gearshape.2",
+        "sailboat.fill", "safari", "water.waves", "wind", "binoculars.fill",
+        "scope", "seal", "atom", "target", "smallcircle.filled.circle",
     ]
 
     @Published private(set) var choice: MenuBarIconChoice
@@ -131,16 +126,16 @@ final class MenuBarIcon: ObservableObject {
         let image: NSImage
         switch choice {
         case let .symbol(name):
-            image = symbolImage(name) ?? symbolImage("circle.grid.2x2") ?? WheelGlyph.menuBarImage
-        case .wheel:
-            image = WheelGlyph.menuBarImage
+            image = symbolImage(name) ?? RingsGlyph.menuBarImage
+        case .omna:
+            image = RingsGlyph.menuBarImage
         case .custom:
             guard let file = customFile(), let source = NSImage(contentsOf: file), source.isValid else {
                 return render(.fallback, tintCustom: tintCustom)
             }
             image = fitted(source, template: tintCustom)
         }
-        image.accessibilityDescription = "Bosun"
+        image.accessibilityDescription = "Omna"
         return image
     }
 
@@ -184,49 +179,47 @@ struct MenuBarIconPicker: View {
     @ObservedObject var icon: MenuBarIcon
     @State private var symbolName = ""
 
-    private let columns = Array(repeating: GridItem(.fixed(38), spacing: 6), count: 12)
+    private let columns = [GridItem(.adaptive(minimum: 36), spacing: 6)]
+
+    /// The gallery, plus the symbol in use when it was typed in.
+    private var symbols: [String] {
+        if case let .symbol(name) = icon.choice, !MenuBarIcon.gallery.contains(name) { return MenuBarIcon.gallery + [name] }
+        return MenuBarIcon.gallery
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        SettingsCard("Menu bar icon") {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                ForEach(MenuBarIcon.gallery, id: \.self) { name in
+                tile(selected: icon.choice == .omna, label: "Omna") {
+                    Image(nsImage: RingsGlyph.menuBarImage)
+                } action: { icon.select(.omna) }
+                ForEach(symbols, id: \.self) { name in
                     tile(selected: icon.choice == .symbol(name), label: name) {
-                        Image(systemName: name).font(.system(size: 16, weight: .medium))
+                        Image(systemName: name).font(.system(size: 14, weight: .medium))
                     } action: { icon.select(.symbol(name)) }
                 }
-                tile(selected: icon.choice == .wheel, label: "Ship's wheel") {
-                    Image(nsImage: WheelGlyph.menuBarImage)
-                } action: { icon.select(.wheel) }
             }
-            Divider()
-            HStack(spacing: 8) {
-                Text("Any SF Symbol")
-                TextField("Symbol name, e.g. moon.stars", text: $symbolName)
-                    .textFieldStyle(.roundedBorder)
+            .padding(.vertical, 5)
+            SettingRow("SF Symbol") {
+                TextField("SF Symbol", text: $symbolName, prompt: Text("moon.stars"))
+                    .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170)
                     .onSubmit(applySymbol)
                 Button("Use", action: applySymbol).disabled(symbolName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Divider()
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Your own image")
-                    Text("PNG, PDF or SVG. A black shape on a transparent background works best.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
+            SettingRow("Your own image") {
                 if icon.hasCustomImage {
                     tile(selected: icon.choice == .custom, label: "Your image") {
                         Image(nsImage: MenuBarIcon.render(.custom, tintCustom: icon.tintCustom))
                     } action: { icon.select(.custom) }
+                    .frame(width: 38)
                 }
-                Button(icon.hasCustomImage ? "Replace…" : "Choose Image…") { icon.chooseCustomImage() }
+                Button(icon.hasCustomImage ? "Replace…" : "Choose…") { icon.chooseCustomImage() }
             }
             if icon.choice == .custom {
-                Toggle("Tint it to match the menu bar", isOn: Binding(get: { icon.tintCustom }, set: { icon.setTintCustom($0) }))
-                    .toggleStyle(.checkbox)
+                SwitchRow("Tint to match the menu bar", isOn: Binding(get: { icon.tintCustom }, set: { icon.setTintCustom($0) }))
             }
             if let error = icon.lastError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                NoticeRow("exclamationmark.triangle.fill", .orange, error)
             }
         }
     }
@@ -241,10 +234,11 @@ struct MenuBarIconPicker: View {
                                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             content()
-                .frame(width: 38, height: 32)
-                .background(selected ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1.5))
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                .background(selected ? Color.accentColor : Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(label)

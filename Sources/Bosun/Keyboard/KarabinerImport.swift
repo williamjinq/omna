@@ -50,12 +50,12 @@ enum KarabinerImport {
             for item in list {
                 let title = "Simple modification \(describe(item["from"])) → \(describe(item["to"]))"
                 guard let from = keyID(item["from"] as? JSON) else {
-                    skip(title, "Bosun does not know the source key.")
+                    skip(title, "Omna does not know the source key.")
                     continue
                 }
                 let targets = (item["to"] as? [JSON]) ?? (item["to"] as? JSON).map { [$0] } ?? []
                 guard targets.count == 1, let to = keyID(targets[0]) else {
-                    skip(title, targets.count > 1 ? "It sends several keys." : "Bosun does not know the target key.")
+                    skip(title, targets.count > 1 ? "It sends several keys." : "Omna does not know the target key.")
                     continue
                 }
                 add(KeyRule(.remap(RemapRule(from: from, to: to, device: device))))
@@ -74,7 +74,7 @@ enum KarabinerImport {
         }
         let fnKeys = (profile["fn_function_keys"] as? [JSON] ?? []) + (profile["devices"] as? [JSON] ?? []).flatMap { $0["fn_function_keys"] as? [JSON] ?? [] }
         if !fnKeys.isEmpty {
-            skip("Function key assignments (\(fnKeys.count))", "Bosun leaves the F-key row to macOS; add key remaps for the ones you need.")
+            skip("Function key assignments (\(fnKeys.count))", "Omna leaves the F-key row to macOS; add key remaps for the ones you need.")
         }
 
         // MARK: Complex modifications
@@ -114,7 +114,7 @@ enum KarabinerImport {
                     continue
                 }
                 guard let fromKey = keyID(fromSpec) else {
-                    skip(title, "Bosun does not know the source key.")
+                    skip(title, "Omna does not know the source key.")
                     continue
                 }
                 let modifiers = fromSpec["modifiers"] as? JSON ?? [:]
@@ -133,7 +133,7 @@ enum KarabinerImport {
                     case "frontmost_application_if", "frontmost_application_unless":
                         guard condition["file_paths"] == nil,
                               let ids = (condition["bundle_identifiers"] as? [String])?.map(bundleID), !ids.contains(nil) else {
-                            unsupported = "Its app condition uses a pattern Bosun cannot turn into a list of apps."
+                            unsupported = "Its app condition uses a pattern Omna cannot turn into a list of apps."
                             continue
                         }
                         apps.mode = condition["type"] as? String == "frontmost_application_if" ? .only : .except
@@ -228,7 +228,7 @@ enum KarabinerImport {
 
                 guard let output = action(target, appID: appID) ?? keyID(target).map({ KeyAction.key($0) }) else {
                     skip(title, target["shell_command"] != nil
-                         ? "It runs a shell command; Bosun only opens apps (“open -a” / “open -b”)."
+                         ? "It runs a shell command; Omna only opens apps (“open -a” / “open -b”)."
                          : "Its output \(describe(target)) cannot be expressed.")
                     continue
                 }

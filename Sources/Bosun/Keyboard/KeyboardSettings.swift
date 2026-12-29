@@ -22,25 +22,18 @@ struct KeyboardSettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            KeyboardStatus(module: module)
-
-            DriverSettings(module: module)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("Disable built-in keyboard when an external keyboard is connected",
-                       isOn: $module.disableBuiltInWhenExternalConnected)
-                    .toggleStyle(.switch)
-                Text(builtInStatusText)
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsCard {
+                KeyboardStatus(module: module, compact: true)
+                DriverSettings(module: module)
+                SwitchRow("Disable built-in keyboard with an external one", detail: builtInStatusText,
+                          isOn: $module.disableBuiltInWhenExternalConnected)
+                SwitchRow("Cut files in Finder with ⌘X", detail: "⌘V then moves them", isOn: $module.cutInFinder)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
 
-            HStack {
-                Text("Rules").font(.headline)
-                Spacer()
+            SettingsCard("Rules", info: "Key remaps run first; the other rules see the remapped keys. A held layer wins over a hold key, which wins over a shortcut. Within a kind, the higher rule wins. Without the virtual keyboard, password fields only get key remaps.") {
+                Button("Presets…") { sheet = .presets }
+                Button("Import from Karabiner…") { importKarabiner() }
                 Menu {
                     Button("Key Remap") { new(.remap(RemapRule(from: "", to: ""))) }
                     Button("Shortcut") { new(.shortcut(ShortcutRule(from: KeyCombo(key: ""), to: KeyAction()))) }
@@ -49,26 +42,15 @@ struct KeyboardSettings: View {
                     Button("Hyper Key") { new(.hold(HoldRule(trigger: "", alone: .nothing, holdMods: .hyper))) }
                 } label: { Label("Add Rule", systemImage: "plus") }
                 .fixedSize()
-                Button("Presets…") { sheet = .presets }
-                Button("Import from Karabiner…") { importKarabiner() }
-            }
-
-            if module.rules.isEmpty {
-                Text("No rules yet. Add one, pick a preset, or import your Karabiner-Elements configuration.")
-                    .foregroundStyle(.secondary).font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(module.rules.enumerated()), id: \.element.id) { index, rule in
-                        if index > 0 { Divider() }
-                        RuleRow(module: module, rule: rule, index: index) { sheet = .edit(rule, isNew: false) }
-                    }
+            } content: {
+                if module.rules.isEmpty {
+                    Text("No rules yet").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
                 }
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                ForEach(Array(module.rules.enumerated()), id: \.element.id) { index, rule in
+                    RuleRow(module: module, rule: rule, index: index) { sheet = .edit(rule, isNew: false) }
+                }
             }
-
-            Text("Key remaps happen first, in the keyboard driver; shortcuts, layers and tap/hold keys then see the remapped keys. Among those, a held layer wins over a hold key, which wins over a shortcut; within a kind, the rule higher in the list wins. With the virtual keyboard on, every rule also works in password fields; without it, secure input bypasses everything except key remaps.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
 
             if let debug = Self.debugView { debugContent(debug) }
         }
@@ -86,14 +68,9 @@ struct KeyboardSettings: View {
     }
 
     private var builtInStatusText: String {
-        if module.externalKeyboards.isEmpty {
-            return "No external keyboard detected. Mice with macro keys are ignored."
-        }
+        if module.externalKeyboards.isEmpty { return "No external keyboard connected" }
         let names = module.externalKeyboards.map(\.name).joined(separator: ", ")
-        if module.builtInDisabled {
-            return "External keyboard connected: \(names) — built-in keyboard is disabled."
-        }
-        return "External keyboard connected: \(names)."
+        return module.builtInDisabled ? "\(names) connected, built-in keyboard disabled" : "\(names) connected"
     }
 
     private func new(_ body: KeyRule.Body) {
@@ -148,8 +125,8 @@ struct KeyboardStatus: View {
     @ObservedObject var module: KeyboardModule
     var compact = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    @ViewBuilder var body: some View {
+        Group {
             if module.karabinerRunning {
                 StatusLine(symbol: "exclamationmark.triangle.fill", tint: .orange,
                            text: "Karabiner-Elements is running. If it remaps the same keys, both apply; quit it to switch over.")
@@ -162,7 +139,7 @@ struct KeyboardStatus: View {
             } else if module.needsTap && module.isRunning && !module.tapRunning {
                 HStack(alignment: .firstTextBaseline) {
                     StatusLine(symbol: "hand.raised.fill", tint: .orange, text: module.accessibilityGranted
-                        ? "The key event tap could not start. Remove Bosun from Accessibility in System Settings, then add it again."
+                        ? "The key event tap could not start. Remove Omna from Accessibility in System Settings, then add it again."
                         : "Shortcuts, layers and tap/hold keys are waiting for Accessibility permission. Key remaps already work.")
                     Spacer(minLength: 4)
                     Button(module.accessibilityGranted ? "Open…" : "Grant…") { module.requestAccessibility() }
@@ -218,14 +195,11 @@ private struct RuleRow: View {
     let edit: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Toggle(rule.title, isOn: Binding(get: { rule.enabled }, set: { module.setEnabled(rule.id, $0) }))
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                .padding(.top, 2)
-            Image(systemName: rule.symbol).foregroundStyle(.secondary).frame(width: 18).padding(.top, 2)
+        HStack(spacing: 10) {
+            Image(systemName: rule.symbol).foregroundStyle(.secondary).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(rule.title).font(.callout.weight(.medium)).lineLimit(1)
-                Text(rule.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(rule.title).lineLimit(1)
+                Text(rule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                 if rule.enabled {
                     ForEach(Array(module.issues(rule.id).enumerated()), id: \.offset) { _, issue in
                         IssueLine(issue: issue)
@@ -234,22 +208,15 @@ private struct RuleRow: View {
             }
             .opacity(rule.enabled ? 1 : 0.55)
             Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                Button { module.move(rule.id, by: -1) } label: { Image(systemName: "chevron.up") }
-                    .disabled(index == 0).help("Move up").accessibilityLabel("Move \(rule.title) up")
-                Button { module.move(rule.id, by: 1) } label: { Image(systemName: "chevron.down") }
-                    .disabled(index == module.rules.count - 1).help("Move down").accessibilityLabel("Move \(rule.title) down")
-                Button("Edit", action: edit).buttonStyle(.bordered)
-                Menu {
-                    Button("Duplicate") { module.duplicate(rule.id) }
-                    Button("Delete", role: .destructive) { module.delete(rule.id) }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuIndicator(.hidden).fixedSize().accessibilityLabel("More actions for \(rule.title)")
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
+            ReorderButtons(title: rule.title, canMoveUp: index > 0, canMoveDown: index < module.rules.count - 1) { module.move(rule.id, by: $0) }
+            Menu {
+                Button("Duplicate") { module.duplicate(rule.id) }
+                Button("Delete", role: .destructive) { module.delete(rule.id) }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More actions for \(rule.title)")
+            Button("Edit", action: edit).accessibilityLabel("Edit \(rule.title)")
+            MiniSwitch(rule.title, isOn: Binding(get: { rule.enabled }, set: { module.setEnabled(rule.id, $0) }))
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
     }
 }
 

@@ -15,6 +15,7 @@ cp "$BIN" "$APP/Contents/MacOS/Bosun"
 cp "$BIN_DIR/BosunHelper" "$APP/Contents/MacOS/BosunHelper"
 cp Resources/local.jinqiu.Bosun.helper.plist "$APP/Contents/Library/LaunchDaemons/"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp -R Resources/en.lproj "$APP/Contents/Resources/"
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 IDENTITY="${BOSUN_SIGN_IDENTITY-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')}"
 SIGN=("${IDENTITY:--}")

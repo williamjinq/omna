@@ -49,12 +49,29 @@ final class KeyboardModule: ObservableObject, BosunModule {
         }
     }
 
+    /// ⌘X then ⌘V moves files in Finder.
+    @Published var cutInFinder: Bool {
+        didSet {
+            guard cutInFinder != oldValue else { return }
+            UserDefaults.standard.set(cutInFinder, forKey: Self.cutInFinderKey)
+            program = Self.compile(rules, finderCut: cutInFinder)
+            if isRunning { sync() }
+        }
+    }
+
+    private static func compile(_ rules: [KeyRule], finderCut: Bool) -> KeyProgram {
+        var program = KeyCompiler.compile(rules)
+        program.tap.finderCut = finderCut
+        return program
+    }
+
     var builtInDisabled: Bool {
         isRunning && disableBuiltInWhenExternalConnected && !builtInKeyboards.isEmpty && !externalKeyboards.isEmpty
     }
 
     private static let appliedKey = "keyboard.appliedMapping"
     private static let disableBuiltInKey = "keyboard.disableBuiltInWhenExternalConnected"
+    private static let cutInFinderKey = "keyboard.cutInFinder"
     private static let useDriverKey = "keyboard.useDriver"
     let driver = DriverMode()
     private var grabRequested = false
@@ -74,7 +91,9 @@ final class KeyboardModule: ObservableObject, BosunModule {
         self.rules = rules
         self.disableBuiltInWhenExternalConnected = UserDefaults.standard.bool(forKey: Self.disableBuiltInKey)
         self.useDriver = UserDefaults.standard.object(forKey: Self.useDriverKey) as? Bool ?? true
-        program = KeyCompiler.compile(rules)
+        let cutInFinder = UserDefaults.standard.bool(forKey: Self.cutInFinderKey)
+        self.cutInFinder = cutInFinder
+        program = Self.compile(rules, finderCut: cutInFinder)
         tap.onLaunch = { bundleID in DispatchQueue.main.async { Self.open(bundleID) } }
         tap.onCapsLock = { CapsLock.pressed(long: $0) }
         driver.onLaunch = { bundleID in Self.open(bundleID) }
@@ -205,7 +224,7 @@ final class KeyboardModule: ObservableObject, BosunModule {
 
     private func rulesChanged() {
         KeyRuleSet(rules: rules).save()
-        program = KeyCompiler.compile(rules)
+        program = Self.compile(rules, finderCut: cutInFinder)
         if isRunning { sync() }
     }
 

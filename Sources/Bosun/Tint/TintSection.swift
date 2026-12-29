@@ -9,7 +9,7 @@ struct TintSection: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if module.standby {
-                TintNotice(symbol: "exclamationmark.triangle", tint: .orange, text: TintCopy.standby(module.otherTintApp)) {
+                TintNotice(symbol: "exclamationmark.triangle.fill", tint: .orange, text: TintCopy.standby(module.otherTintApp)) {
                     Button("Take Over") { module.takeOver() }
                 }
             }
@@ -17,28 +17,24 @@ struct TintSection: View {
             HStack(spacing: 8) {
                 Image(systemName: "circle.lefthalf.filled").frame(width: 18).foregroundStyle(.secondary)
                 Slider(value: $module.strength, in: 0...1).accessibilityLabel("Strength")
-                Text("\(Int((module.strength * 100).rounded()))%").font(.callout).monospacedDigit()
-                    .frame(width: 92, alignment: .trailing)
+                Text("\(Int((module.strength * 100).rounded()))%").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: 68, alignment: .trailing)
             }
             .help("Strength: how much of the scheduled color is applied")
-            HStack {
-                if module.suppression != nil, module.pausedUntil != nil {
-                    Button("Resume") { module.resume() }
-                } else {
-                    TintPauseMenu(module: module)
-                }
-                Spacer()
-            }
-            .controlSize(.small)
         }
     }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(TintCopy.headline(module)).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(TintCopy.state(module)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Text(TintCopy.headline(module)).font(.system(size: 17, weight: .semibold)).monospacedDigit()
+            Text(TintCopy.state(module)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 4)
-            Text(TintCopy.next(module)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(TintCopy.next(module)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            if module.suppression != nil, module.pausedUntil != nil {
+                Button("Resume") { module.resume() }.controlSize(.small)
+            } else if !module.standby {
+                TintPauseMenu(module: module)
+            }
         }
     }
 }
@@ -72,9 +68,9 @@ enum TintCopy {
 
     static func standby(_ other: String?) -> String {
         if let other {
-            return "\(other) is tinting the screen, so Bosun is standing by instead of fighting it. Quit \(other) and Bosun takes over by itself."
+            return "\(other) is coloring the screen. Omna takes over when it quits."
         }
-        return "Another app is changing the screen color, so Bosun is standing by instead of fighting it. It takes over by itself when that app stops."
+        return "Another app is coloring the screen. Omna takes over when it stops."
     }
 }
 
@@ -85,14 +81,7 @@ struct TintNotice<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: symbol).foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(text).fixedSize(horizontal: false, vertical: true)
-                actions().controlSize(.small)
-            }
-        }
-        .font(.caption)
+        NoticeRow(symbol, tint, text) { actions().controlSize(.small) }
     }
 }
 
@@ -129,11 +118,10 @@ struct TintKelvinRow: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .frame(width: 92, alignment: .trailing)
+            .frame(width: 68, alignment: .trailing)
             .help("\(phase.title) color: \(ColorTemperature.name(for: value.wrappedValue)). Click for presets.")
             .accessibilityLabel("\(phase.title) color presets")
         }
-        .font(.callout)
     }
 }
 
@@ -141,7 +129,7 @@ struct TintPauseMenu: View {
     @ObservedObject var module: TintModule
 
     var body: some View {
-        Menu("Turn Off…") {
+        Menu {
             Button("For an Hour") { module.pause(for: 3600) }
             Button(module.schedule.mode == .sun ? "Until Sunrise" : "Until Daytime") { module.pauseUntilSunrise() }
             Button("Until I Turn It Back On") { module.pauseIndefinitely() }
@@ -153,8 +141,10 @@ struct TintPauseMenu: View {
                     Button("Whenever \(app.name) Is in Front") { module.exclude(app) }
                 }
             }
-        }
+        } label: { Image(systemName: "pause.circle") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
         .disabled(!module.isRunning)
+        .help("Turn off for a while").accessibilityLabel("Turn off for a while")
     }
 }

@@ -20,8 +20,11 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     private var daemon: Process?
     private var lastDaemonSpawn = Date.distantPast
     private var serviceStarted = false
+    private let hardware = HardwareControl()
+    private var hardwareConnection: NSXPCConnection?
 
     func start() {
+        hardware.restoreAfterCrash()
         status.daemonVersion = Self.daemonVersion()
         status.inputAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         HelperLog.info("driver package \(status.daemonVersion ?? "missing"); input monitoring \(status.inputAccess ? "granted" : "not granted")")
@@ -30,6 +33,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     }
 
     func shutdown() {
+        hardware.restore("the helper is stopping")
         grabber.releaseAll()
         bvhid_reset()
         bvhid_stop()
@@ -47,21 +51,37 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
             DispatchQueue.main.async { self?.disconnected(newConnection) }
         }
         newConnection.interruptionHandler = newConnection.invalidationHandler
-        DispatchQueue.main.async {
-            if let old = self.connection, old !== newConnection {
-                HelperLog.info("a new Bosun connection replaces the old one")
-                old.invalidationHandler = nil
-                old.invalidate()
-            }
-            self.connection = newConnection
-            self.lastPing = Date()
-            HelperLog.info("Bosun connected (pid \(newConnection.processIdentifier))")
-        }
         newConnection.resume()
         return true
     }
 
+    /// The connection that says hello is the keyboard one. Bosun's fan and Wi-Fi
+    /// connection never does, so the two can come and go independently.
+    private func claim(_ newConnection: NSXPCConnection?) {
+        guard let newConnection, newConnection !== connection else { return }
+        if let old = connection {
+            HelperLog.info("a new Bosun connection replaces the old one")
+            old.invalidationHandler = nil
+            old.interruptionHandler = nil
+            old.invalidate()
+        }
+        connection = newConnection
+        HelperLog.info("Bosun connected (pid \(newConnection.processIdentifier))")
+    }
+
+    func setHardware(fanPercent: Int, lowLatencyWiFi: Bool, reply: @escaping (Data) -> Void) {
+        let caller = NSXPCConnection.current()
+        DispatchQueue.main.async {
+            self.hardwareConnection = caller
+            reply(self.hardware.set(fanPercent: fanPercent < 0 ? nil : min(fanPercent, 100), lowLatencyWiFi: lowLatencyWiFi).encoded())
+        }
+    }
+
     private func disconnected(_ which: NSXPCConnection?) {
+        if let which, which === hardwareConnection {
+            hardwareConnection = nil
+            hardware.restore("Bosun disconnected")
+        }
         guard let which, which === connection else { return }
         connection = nil
         HelperLog.info("Bosun disconnected")
@@ -70,7 +90,9 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     }
 
     func hello(version: Int, reply: @escaping (Int, Data) -> Void) {
+        let caller = NSXPCConnection.current()
         DispatchQueue.main.async {
+            self.claim(caller)
             self.lastPing = Date()
             self.refreshPassiveStatus()
             reply(HelperConstants.version, self.status.encoded())
@@ -159,6 +181,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     }
 
     private func tick() {
+        hardware.tick()
         if grabber.isGrabbing, Date().timeIntervalSince(lastPing) > HelperConstants.heartbeatTimeout {
             release("Bosun stopped responding")
         }

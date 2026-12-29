@@ -7,12 +7,14 @@ public enum HelperConstants {
     public static let machService = "local.jinqiu.Bosun.helper"
     public static let daemonPlist = "local.jinqiu.Bosun.helper.plist"
     /// Bumped whenever the protocol changes; Bosun restarts an older helper.
-    public static let version = 1
+    public static let version = 2
     public static let teamID = "65N4VF5643"
     public static let appIdentifier = "local.jinqiu.Bosun"
     public static let helperIdentifier = "local.jinqiu.Bosun.helper"
     /// Without a ping from Bosun for this long, the helper lets the keyboards go.
     public static let heartbeatTimeout: TimeInterval = 3
+    /// Without a `setHardware` call for this long, fans and Wi-Fi go back to macOS.
+    public static let hardwareTimeout: TimeInterval = 10
     public static let vhidRoot = "/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice"
     public static let vhidDaemon = vhidRoot + "/Applications/Karabiner-VirtualHIDDevice-Daemon.app"
     public static let vhidSocket = "/Library/Application Support/org.pqrs/tmp/rootonly/karabiner_virtual_hid_device_service.sock"
@@ -30,6 +32,12 @@ public enum HelperConstants {
     func post(_ reports: Data)
     func ping()
     func setCapsLockLED(_ on: Bool)
+    /// The fan and Wi-Fi state Bosun wants. Repeated every few seconds while
+    /// anything is changed; that repetition is also the heartbeat. The reply is
+    /// a `HardwareStatus`. Separate from the keyboard side: a connection that
+    /// only calls this never takes the keyboards over.
+    /// `fanPercent`: 0...100 between each fan's minimum and maximum, or -1 for automatic.
+    func setHardware(fanPercent: Int, lowLatencyWiFi: Bool, reply: @escaping (Data) -> Void)
     /// Exits so launchd starts the (possibly updated) binary next time.
     func quit()
 }
@@ -147,6 +155,21 @@ public struct HelperStatus: Codable, Equatable, Sendable {
 
     public func encoded() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
     public static func decode(_ data: Data) -> HelperStatus? { try? JSONDecoder().decode(HelperStatus.self, from: data) }
+}
+
+/// What the helper did about fans and Wi-Fi.
+public struct HardwareStatus: Codable, Equatable, Sendable {
+    /// The fans are under manual control right now.
+    public var fansManual = false
+    /// The Mac is too hot for a manual speed, so macOS has the fans.
+    public var fansYielded = false
+    public var fanError: String?
+    public var awdlDown = false
+    public var wifiError: String?
+
+    public init() {}
+    public func encoded() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    public static func decode(_ data: Data) -> HardwareStatus? { try? JSONDecoder().decode(HardwareStatus.self, from: data) }
 }
 
 private struct Reader {

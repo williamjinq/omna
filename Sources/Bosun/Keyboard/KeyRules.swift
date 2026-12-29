@@ -191,7 +191,7 @@ struct KeyRule: Codable, Hashable, Identifiable {
         switch body {
         case .remap: "arrow.right"
         case .shortcut: "command"
-        case .hold(let rule): rule.flavor == .hyper ? "sparkles" : rule.flavor == .layer ? "square.stack.3d.up" : "hand.tap"
+        case .hold(let rule): rule.flavor == .hyper ? "diamond" : rule.flavor == .layer ? "square.stack.3d.up" : "hand.tap"
         }
     }
 

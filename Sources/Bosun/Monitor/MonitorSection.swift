@@ -7,7 +7,7 @@ struct MonitorSection: View {
 
     var body: some View {
         let blocks = module.prefs.visibleBlocks
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             if blocks.isEmpty {
                 Text("Every block is hidden. Choose what to show in System settings.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -37,22 +37,22 @@ private struct BlockView: View {
             if block == .processes {
                 // The sort picker is a control of its own, so only the chevron toggles here.
                 HStack(spacing: 8) {
-                    Text(block.title).foregroundStyle(.secondary).frame(width: 62, alignment: .leading)
+                    Text(block.title).foregroundStyle(.secondary).frame(width: 66, alignment: .leading)
                     summary.frame(maxWidth: .infinity, alignment: .trailing)
                     Button(action: toggle) { chevron.contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .help(detailed ? "Show fewer processes" : "Show more processes")
                         .accessibilityLabel(detailed ? "Show fewer processes" : "Show more processes")
                 }
-                .font(.callout)
+                .font(.system(size: 12))
             } else {
                 Button(action: toggle) {
                     HStack(spacing: 8) {
-                        Text(block.title).foregroundStyle(.secondary).frame(width: 62, alignment: .leading)
+                        Text(block.title).foregroundStyle(.secondary).frame(width: 66, alignment: .leading)
                         summary.frame(maxWidth: .infinity, alignment: .trailing)
                         chevron
                     }
-                    .font(.callout)
+                    .font(.system(size: 12))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -63,14 +63,11 @@ private struct BlockView: View {
             if block == .processes {
                 ProcessList(snapshot: snapshot, byMemory: prefs.processesByMemory)
             }
-            if detailed {
+            if detailed, block != .processes {
                 detail
                     .font(.caption)
-                    .padding(.leading, 8)
-                    .padding(.bottom, 3)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1).fill(.quaternary).frame(width: 2)
-                    }
+                    .padding(8)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
         }
     }
@@ -89,9 +86,9 @@ private struct BlockView: View {
         case .cpu:
             HStack(spacing: 8) {
                 Sparkline(values: snapshot.cpuHistory, capacity: MonitorSampler.historyLength)
-                    .frame(height: 20).accessibilityLabel("CPU history")
-                Text(Format.percent(snapshot.cpu.total)).fontWeight(.medium).monospacedDigit()
-                    .frame(width: 40, alignment: .trailing)
+                    .frame(height: 18).accessibilityLabel("CPU history")
+                Text(Format.percent(snapshot.cpu.total)).monospacedDigit()
+                    .frame(width: 112, alignment: .trailing)
             }
         case .gpu:
             if let gpu = snapshot.gpu {
@@ -124,7 +121,7 @@ private struct BlockView: View {
                     Text([battery.stateText, battery.remainingText].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Image(systemName: battery.symbol)
-                    Text("\(battery.percent)%").fontWeight(.medium).monospacedDigit()
+                    Text("\(battery.percent)%").monospacedDigit()
                 }
             }
         case .processes:
@@ -161,8 +158,7 @@ private struct BlockView: View {
             case .sensors: sensorsDetail
             case .battery: if let battery = snapshot.battery { BatteryDetail(battery: battery, now: snapshot.at, fahrenheit: prefs.fahrenheit) }
             case .processes:
-                Text("Other users' processes (system daemons) report resident memory; yours report the footprint Activity Monitor shows.")
-                    .foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                EmptyView()
             }
         }
     }
@@ -199,12 +195,12 @@ private struct BlockView: View {
         let memory = snapshot.memory
         SegmentBar(segments: [
             (Double(memory.app), Color.accentColor), (Double(memory.wired), Color.orange),
-            (Double(memory.compressed), Color.purple), (Double(memory.cached), Color.secondary.opacity(0.45)),
+            (Double(memory.compressed), Color.teal), (Double(memory.cached), Color.secondary.opacity(0.45)),
         ], total: Double(memory.total))
         .frame(height: 6).accessibilityLabel("Memory breakdown")
         LegendRow(color: .accentColor, label: "App memory", value: Format.bytes(memory.app))
         LegendRow(color: .orange, label: "Wired", value: Format.bytes(memory.wired))
-        LegendRow(color: .purple, label: "Compressed", value: Format.bytes(memory.compressed))
+        LegendRow(color: .teal, label: "Compressed", value: Format.bytes(memory.compressed))
         LegendRow(color: .secondary.opacity(0.45), label: "Cached files", value: Format.bytes(memory.cached))
         LegendRow(color: .clear, label: "Free", value: Format.bytes(memory.free))
         DetailRow("Pressure", memory.pressure.label,
@@ -249,7 +245,7 @@ private struct BlockView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        DetailRow("Since Bosun started", "↓ \(Format.bytes(snapshot.network.totalDown))  ↑ \(Format.bytes(snapshot.network.totalUp))")
+        DetailRow("Since Omna started", "↓ \(Format.bytes(snapshot.network.totalDown))  ↑ \(Format.bytes(snapshot.network.totalUp))")
             .padding(.top, 2)
     }
 
@@ -310,29 +306,53 @@ private struct ProcessList: View {
 
     var body: some View {
         let list = byMemory ? snapshot.topMemory : snapshot.topCPU
-        VStack(spacing: 3) {
+        VStack(spacing: 5) {
             if list.isEmpty {
                 Text("Measuring…").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(list) { process in
-                HStack(spacing: 6) {
-                    Group {
-                        if let icon = process.icon {
-                            Image(nsImage: icon).resizable().interpolation(.high)
-                        } else {
-                            Image(systemName: "gearshape").resizable().scaledToFit().padding(2).foregroundStyle(.tertiary)
-                        }
-                    }
-                    .frame(width: 14, height: 14)
-                    .accessibilityHidden(true)
-                    Text(process.name).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    Text(byMemory ? Format.bytes(process.memory) : String(format: "%.1f%%", process.cpu))
-                        .monospacedDigit().foregroundStyle(.secondary)
-                }
-                .font(.caption)
+                ProcessRow(process: process, byMemory: byMemory)
             }
         }
+    }
+}
+
+private struct ProcessRow: View {
+    let process: ProcessLoad
+    let byMemory: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if let icon = process.icon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                } else {
+                    Image(systemName: "gearshape").resizable().scaledToFit().padding(2).foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+            Text(process.name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 6)
+            Text(byMemory ? Format.bytes(process.memory) : String(format: "%.1f%%", process.cpu))
+                .monospacedDigit().foregroundStyle(.secondary)
+            if process.canQuit {
+                Menu {
+                    Button("Quit \(process.name)") { ProcessQuit.quit(process, force: false) }
+                    Button("Force Quit \(process.name)", role: .destructive) { ProcessQuit.quit(process, force: true) }
+                } label: { Image(systemName: "xmark.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .frame(width: 14)
+                    .opacity(hovering ? 1 : 0)
+                    .accessibilityLabel("Quit \(process.name)")
+            } else {
+                Color.clear.frame(width: 14, height: 1)
+            }
+        }
+        .font(.system(size: 12))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 
@@ -425,7 +445,7 @@ private struct BarValue: View {
     var body: some View {
         HStack(spacing: 8) {
             MiniBar(fraction: fraction, tint: tint).frame(minWidth: 40).accessibilityLabel(label)
-            Text(text).monospacedDigit().lineLimit(1).fixedSize()
+            Text(text).monospacedDigit().lineLimit(1).fixedSize().frame(minWidth: 112, alignment: .trailing)
         }
     }
 }

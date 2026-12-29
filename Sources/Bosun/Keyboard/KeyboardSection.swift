@@ -8,39 +8,28 @@ struct KeyboardSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             KeyboardStatus(module: module, compact: true)
-            if module.rules.isEmpty {
-                Text("No rules yet.").font(.callout).foregroundStyle(.secondary)
-            }
             ForEach(module.rules) { rule in
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(rule.title).font(.callout).lineLimit(1)
-                        Text(rule.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        if rule.enabled, let issue = module.issues(rule.id).first(where: \.isError) {
-                            Text(issue.text).font(.caption).foregroundStyle(.orange).lineLimit(2)
-                        }
+                VStack(alignment: .leading, spacing: 2) {
+                    row(rule.title, help: rule.detail, isOn: Binding(get: { rule.enabled }, set: { module.setEnabled(rule.id, $0) }))
+                    if rule.enabled, let issue = module.issues(rule.id).first(where: \.isError) {
+                        Text(issue.text).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
                     }
-                    Spacer(minLength: 4)
-                    Toggle(rule.title, isOn: Binding(get: { rule.enabled }, set: { module.setEnabled(rule.id, $0) }))
-                        .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                 }
             }
-            Divider()
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Disable built-in keyboard").font(.callout).lineLimit(1)
-                    Text(builtInDetail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Toggle("Disable built-in keyboard", isOn: $module.disableBuiltInWhenExternalConnected)
-                    .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-            }
-            HStack {
-                Spacer()
-                Button("Edit Rules…") { SettingsWindow.show(.keyboard) }
-                    .controlSize(.small)
-            }
+            if !module.rules.isEmpty { Rectangle().fill(Surface.line).frame(height: 0.5) }
+            row("Disable built-in keyboard", help: builtInDetail, isOn: $module.disableBuiltInWhenExternalConnected)
+            row("Cut files in Finder with ⌘X", help: "⌘V then moves them", isOn: $module.cutInFinder)
         }
+        .font(.system(size: 12))
+    }
+
+    private func row(_ title: String, help: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).lineLimit(1)
+            Spacer(minLength: 4)
+            MiniSwitch(title, isOn: isOn)
+        }
+        .help(help)
     }
 
     private var builtInDetail: String {

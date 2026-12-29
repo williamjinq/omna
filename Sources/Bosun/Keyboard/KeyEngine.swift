@@ -45,7 +45,9 @@ enum KeyEngine {
     struct Config: Equatable {
         var shortcuts: [Shortcut] = []
         var holds: [Hold] = []
-        var isEmpty: Bool { shortcuts.isEmpty && holds.isEmpty }
+        /// ⌘X / ⌘V move files in Finder; see `FinderCut`.
+        var finderCut = false
+        var isEmpty: Bool { shortcuts.isEmpty && holds.isEmpty && !finderCut }
     }
 
     struct Input {
@@ -56,6 +58,8 @@ enum KeyEngine {
         var isRepeat = false
         var timeMs: UInt64
         var app: String?
+        /// What a ⌘ key press becomes when none of the user's rules want it.
+        var fallback: Action?
     }
 
     enum Output: Equatable {
@@ -167,6 +171,11 @@ enum KeyEngine {
             guard shortcut.anyMods ? current.isSuperset(of: shortcut.mods) : current == shortcut.mods,
                   shortcut.apps.allows(event.app) else { continue }
             return out + perform(shortcut.action, key: key, flags: flags, remove: shortcut.mods, config, &state)
+        }
+
+        // 4. Finder's ⌘X and ⌘V.
+        if let fallback = event.fallback, current == .command {
+            return out + perform(fallback, key: key, flags: flags, remove: .command, config, &state)
         }
 
         return out + [.original(flags: passFlags(flags, config, state))]

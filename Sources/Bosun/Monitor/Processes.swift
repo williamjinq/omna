@@ -7,6 +7,7 @@ struct ProcessLoad: Identifiable {
     var cpu: Double            // percent of one core
     var memory: UInt64         // bytes: physical footprint (Activity Monitor's "Memory"), or resident size for other users' processes
     var icon: NSImage?         // the enclosing app's icon, if the process lives inside an app bundle
+    var canQuit = false        // one of the user's own processes
     var id: Int32 { pid }
 }
 
@@ -109,7 +110,8 @@ final class ProcessSampler {
             slice.map { row in
                 let info = describe(row.pid, start: current[row.pid]?.start ?? 0)
                 return ProcessLoad(pid: row.pid, name: info.name, cpu: row.cpu, memory: row.memory,
-                                   icon: info.appPath.flatMap(icon(for:)))
+                                   icon: info.appPath.flatMap(icon(for:)),
+                                   canQuit: ProcessQuit.allowed(pid: row.pid, name: info.name, readable: current[row.pid] != nil))
             }
         }
         let byCPU = rows.sorted { $0.cpu > $1.cpu }.prefix(limit)

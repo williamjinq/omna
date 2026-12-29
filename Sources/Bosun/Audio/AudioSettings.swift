@@ -8,19 +8,14 @@ struct AudioSettings: View {
     @State private var confirmingReset = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             if module.isRunning {
-                permissions
                 outputDevices
                 inputDevices
                 appOptions
                 savedApps
-                Divider()
-                HStack {
-                    Button("Reset All Sound Settings…", role: .destructive) { confirmingReset = true }
-                    Text("Returns every app to its own volume and output.")
-                        .foregroundStyle(.secondary)
-                }
+                permissions
+                Button("Reset All Sound Settings…", role: .destructive) { confirmingReset = true }
                 .confirmationDialog(
                     "Reset all Sound settings?", isPresented: $confirmingReset
                 ) {
@@ -29,9 +24,6 @@ struct AudioSettings: View {
                 } message: {
                     Text("Per-app volumes, mutes, output choices and pinned apps are removed. Device volumes are not changed.")
                 }
-            } else {
-                Text("Turn on Sound to see devices and per-app settings.")
-                    .foregroundStyle(.secondary)
             }
         }
         .onAppear { module.settingsVisibilityChanged(true) }
@@ -41,15 +33,14 @@ struct AudioSettings: View {
     // MARK: Permissions
 
     private var permissions: some View {
-        SettingsGroup("Permissions") {
+        SettingsCard("Permissions") {
             PermissionRow(
                 title: "System Audio Recording",
-                detail: "Lets Bosun change the volume and output of individual apps. Audio is never recorded or stored.",
+                detail: "Volume and output of individual apps. Nothing is recorded.",
                 state: captureState)
-            Divider()
             PermissionRow(
                 title: "Microphone",
-                detail: "Only used to show the input level meter below.",
+                detail: "Input level meter",
                 state: micState)
         }
     }
@@ -57,9 +48,9 @@ struct AudioSettings: View {
     private var captureState: PermissionRow.State {
         switch module.captureAccess {
         case .granted: .init(label: "Allowed", ok: true, button: nil, action: {})
-        case .denied: .init(label: "Not allowed", ok: false, button: "Open Privacy Settings…", action: module.openCaptureSettings)
-        case .undetermined: .init(label: "Not asked yet", ok: nil, button: "Request Access…", action: module.requestCaptureAccess)
-        case .unknown: .init(label: "Unknown", ok: nil, button: "Open Privacy Settings…", action: module.openCaptureSettings)
+        case .denied: .init(label: "Not allowed", ok: false, button: "Open Settings", action: module.openCaptureSettings)
+        case .undetermined: .init(label: "Not asked yet", ok: nil, button: "Allow…", action: module.requestCaptureAccess)
+        case .unknown: .init(label: "Unknown", ok: nil, button: "Open Settings", action: module.openCaptureSettings)
         }
     }
 
@@ -67,21 +58,20 @@ struct AudioSettings: View {
         switch module.micStatus {
         case .authorized: .init(label: "Allowed", ok: true, button: nil, action: {})
         case .notDetermined where AudioMicAccess.canRequest:
-            .init(label: "Not asked yet", ok: nil, button: "Request Access…", action: module.requestMicAccess)
+            .init(label: "Not asked yet", ok: nil, button: "Allow…", action: module.requestMicAccess)
         case .notDetermined: .init(label: "Not available in this build", ok: nil, button: nil, action: {})
-        default: .init(label: "Not allowed", ok: false, button: "Open Privacy Settings…", action: module.openMicSettings)
+        default: .init(label: "Not allowed", ok: false, button: "Open Settings", action: module.openMicSettings)
         }
     }
 
     // MARK: Devices
 
     private var outputDevices: some View {
-        SettingsGroup("Output Devices") {
+        SettingsCard("Output devices") {
             if module.outputs.isEmpty {
                 Text("No output devices").foregroundStyle(.secondary)
             }
-            ForEach(Array(module.outputs.enumerated()), id: \.element.id) { index, device in
-                if index > 0 { Divider() }
+            ForEach(module.outputs) { device in
                 DeviceCard(
                     module: module, device: device, direction: .output,
                     isDefault: device.id == module.defaultOutput)
@@ -90,12 +80,11 @@ struct AudioSettings: View {
     }
 
     private var inputDevices: some View {
-        SettingsGroup("Input Devices") {
+        SettingsCard("Input devices") {
             if module.inputs.isEmpty {
                 Text("No input devices").foregroundStyle(.secondary)
             }
-            ForEach(Array(module.inputs.enumerated()), id: \.element.id) { index, device in
-                if index > 0 { Divider() }
+            ForEach(module.inputs) { device in
                 DeviceCard(
                     module: module, device: device, direction: .input,
                     isDefault: device.id == module.defaultInput)
@@ -106,30 +95,22 @@ struct AudioSettings: View {
     // MARK: Apps
 
     private var appOptions: some View {
-        SettingsGroup("App Volume") {
-            LabeledContent("Maximum app volume") {
+        SettingsCard("App volume") {
+            SettingRow("Maximum") {
                 Picker("Maximum app volume", selection: Binding(get: { module.boostLimit }, set: module.setBoostLimit)) {
                     ForEach(AudioMath.boostLimits, id: \.self) { limit in
                         Text("\(AudioMath.percent(limit))%").tag(limit)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Text("Above 100% an app is boosted. A limiter holds the peaks just under full scale, so boosted audio gets denser instead of clipping.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider()
-            LabeledContent("Keep apps listed after they stop playing") {
+            SettingRow("Keep apps listed after they stop playing") {
                 Picker("Keep apps listed", selection: Binding(get: { module.recentWindow }, set: module.setRecentWindow)) {
                     ForEach(AudioMath.recentChoices, id: \.self) { seconds in
                         Text(Self.durationLabel(seconds)).tag(seconds)
                     }
                 }
-                .labelsHidden()
-                .fixedSize()
+                .labelsHidden().fixedSize()
             }
         }
     }
@@ -139,14 +120,12 @@ struct AudioSettings: View {
     }
 
     private var savedApps: some View {
-        SettingsGroup("Pinned and Saved Apps", trailing: { PinMenu(module: module) }) {
+        SettingsCard("Pinned and saved apps", trailing: { PinMenu(module: module) }) {
             if !module.perAppAvailable {
                 CapturePermissionNote(module: module)
             }
             if module.savedRows.isEmpty {
-                Text("Apps you pin, or whose volume or output you change, are listed here, whether or not they are running.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("No apps yet").foregroundStyle(.secondary)
             }
             ForEach(module.savedRows) { row in
                 HStack(spacing: 6) {
@@ -173,39 +152,6 @@ struct AudioSettings: View {
     }
 }
 
-/// A titled block of settings.
-private struct SettingsGroup<Content: View, Trailing: View>: View {
-    let title: String
-    @ViewBuilder var trailing: () -> Trailing
-    @ViewBuilder var content: () -> Content
-
-    init(_ title: String, @ViewBuilder trailing: @escaping () -> Trailing, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.trailing = trailing
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).font(.headline)
-                Spacer()
-                trailing()
-            }
-            VStack(alignment: .leading, spacing: 8) { content() }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-}
-
-extension SettingsGroup where Trailing == EmptyView {
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title, trailing: { EmptyView() }, content: content)
-    }
-}
-
 private struct PermissionRow: View {
     struct State {
         let label: String
@@ -220,23 +166,18 @@ private struct PermissionRow: View {
     let state: State
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        SettingRow(title, detail: detail) {
+            if state.ok != nil || state.button == nil {
+                Label(state.label, systemImage: state.ok == true ? "checkmark.circle.fill" : state.ok == false ? "xmark.circle.fill" : "questionmark.circle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(state.ok == true ? Color.green : state.ok == false ? Color.orange : Color.secondary)
+                    .fixedSize()
             }
-            Spacer(minLength: 8)
-            Label(state.label, systemImage: state.ok == true ? "checkmark.circle.fill" : state.ok == false ? "xmark.circle.fill" : "questionmark.circle")
-                .foregroundStyle(state.ok == true ? Color.green : state.ok == false ? Color.red : Color.secondary)
-                .fixedSize()
             if let button = state.button {
-                Button(button, action: state.action).controlSize(.small)
+                Button(button, action: state.action)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title): \(state.label)")
     }
 }
@@ -250,7 +191,7 @@ private struct DeviceCard: View {
     let isDefault: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: direction == .input ? "mic" : device.symbol)
                     .frame(width: 18)
@@ -258,10 +199,11 @@ private struct DeviceCard: View {
                 Text(device.name).fontWeight(.medium).lineLimit(1)
                 if isDefault {
                     Text("Default")
-                        .font(.caption)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color.accentColor.opacity(0.2), in: Capsule())
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
                 }
                 Spacer()
                 if !isDefault {
@@ -320,7 +262,7 @@ private struct DeviceCard: View {
 
     static func balanceLabel(_ balance: Float) -> String {
         let offset = Int(((balance - 0.5) * 200).rounded())
-        return offset == 0 ? "Centre" : offset < 0 ? "L \(-offset)" : "R \(offset)"
+        return offset == 0 ? "Center" : offset < 0 ? "L \(-offset)" : "R \(offset)"
     }
 }
 

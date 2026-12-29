@@ -66,7 +66,7 @@ enum StatusComposer {
 
     /// Spoken description of the item.
     static func description(_ pieces: [StatusPiece]) -> String {
-        var parts = ["Bosun"]
+        var parts = ["Omna"]
         for piece in pieces {
             switch piece {
             case .icon, .graph, .bars: break

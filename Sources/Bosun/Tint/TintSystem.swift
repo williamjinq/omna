@@ -67,7 +67,7 @@ final class TintLocation: NSObject, ObservableObject, CLLocationManagerDelegate 
             case .idle: nil
             case .requesting: "Asking macOS for your location…"
             case .found(let date): "Updated from Location Services at \(date.formatted(date: .omitted, time: .shortened))."
-            case .denied: "Bosun is not allowed to use your location (or Location Services are off). Allow it in System Settings › Privacy & Security › Location Services, or type the coordinates."
+            case .denied: "Omna is not allowed to use your location (or Location Services are off). Allow it in System Settings › Privacy & Security › Location Services, or type the coordinates."
             case .restricted: "Location Services are restricted on this Mac. Type the coordinates instead."
             case .failed(let reason): "Could not get a location (\(reason)). The coordinates were left as they are."
             }

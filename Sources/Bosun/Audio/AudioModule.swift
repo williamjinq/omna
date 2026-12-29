@@ -684,7 +684,7 @@ final class AudioModule: ObservableObject, BosunModule {
             case .giveUp:
                 Log.info("tap for \(appID) keeps stalling; releasing the app", "audio")
                 dropSession(appID)
-                appErrors[appID] = "Audio stalled, so Bosun let go of this app. Change its volume to try again."
+                appErrors[appID] = "Audio stalled, so Omna let go of this app. Change its volume to try again."
             }
         }
         updateWatchdog()

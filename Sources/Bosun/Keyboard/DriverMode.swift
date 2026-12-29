@@ -81,9 +81,15 @@ final class DriverMode: NSObject, BosunHelperClientProtocol, @unchecked Sendable
         if version != HelperConstants.version {
             // An older helper is still running from before an update: restart it.
             Log.info("helper speaks version \(version), want \(HelperConstants.version); restarting it", "driver")
+            // Closing the connection right away would drop the message. The helper
+            // exiting ends it (see `lost`); the check covers one that does not.
             queue.async { self.proxy?.quit() }
-            disconnect()
-            scheduleRetry(after: 1.5)
+            let old = connection
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.connection === old, old != nil else { return }
+                self.disconnect()
+                self.scheduleRetry(after: 1.5)
+            }
             return
         }
         connected = true

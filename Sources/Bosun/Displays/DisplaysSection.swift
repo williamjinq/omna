@@ -8,7 +8,7 @@ struct DisplaysSection: View {
         VStack(alignment: .leading, spacing: 10) {
             if visible.isEmpty {
                 Text(module.displays.isEmpty ? "No displays found" : "All displays are turned off in Settings")
-                    .foregroundStyle(.secondary).font(.callout)
+                    .foregroundStyle(.secondary).font(.system(size: 12))
             }
             ForEach(visible) { display in
                 DisplayBlock(module: module, display: display, prefs: module.config.prefs(display.key))
@@ -28,7 +28,7 @@ struct DisconnectedRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
-                Text(display.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(display.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Text("Disconnected").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -65,8 +65,8 @@ private struct DisplayBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(display.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 8) {
+                Text(display.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if prefs.showInput, let input = display.input {
                     InputMenu(module: module, display: display, input: input)
@@ -158,7 +158,7 @@ private struct LevelRow<Icon: View>: View {
                 .accessibilityLabel(label)
                 .accessibilityValue("\(percent) percent")
             Text("\(percent)%")
-                .font(.callout)
+                .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 38, alignment: .trailing)

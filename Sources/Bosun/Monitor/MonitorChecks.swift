@@ -382,7 +382,7 @@ enum MonitorChecks {
             guard StatusRenderer.image([.icon]) === MainActor.assumeIsolated({ MenuBarIcon.shared.image }) else { return "default image is not the chosen menu bar icon" }
             let fitted = MenuBarIcon.fittedSize(NSSize(width: 400, height: 100))
             guard fitted.height <= 18, fitted.width <= 30 else { return "custom icon not fitted: \(fitted)" }
-            guard MenuBarIconChoice(stored: nil) == .symbol("circle.grid.2x2"), MenuBarIconChoice(stored: "wheel") == .wheel,
+            guard MenuBarIconChoice(stored: nil) == .omna, MenuBarIconChoice(stored: MenuBarIconChoice.omna.stored) == .omna,
                   MenuBarIconChoice(stored: MenuBarIconChoice.symbol("moon").stored) == .symbol("moon") else { return "icon choice does not round-trip" }
             prefs.showIcon = false
             guard StatusComposer.pieces(prefs: prefs, snapshot: snapshot) == [.icon] else { return "the item can become empty" }

@@ -164,12 +164,20 @@ final class KeyTap: @unchecked Sendable {
         let isKey = kind == .keyDown || kind == .keyUp || kind == .flagsChanged
         let keycode = isKey ? UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)) : 0
         let flags = event.flags.rawValue
-        let input = KeyEngine.Input(
+        var input = KeyEngine.Input(
             kind: kind, keycode: keycode, flags: flags,
             isRepeat: kind == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             timeMs: event.timestamp / 1_000_000, app: nil)
 
+        if kind == .keyDown, !input.isRepeat {
+            // Asks Finder a question, so it happens before the lock is taken.
+            let (finderCut, app) = shared.withLock { ($0.config.finderCut && !$0.paused, $0.app) }
+            if finderCut { input.fallback = FinderCut.shared.action(keycode: keycode, mods: Mods(flags: flags), app: app) }
+        }
+
+        let pressed = input
         let outputs: [KeyEngine.Output]? = shared.withLock { shared in
+            var input = pressed
             guard !shared.paused, !(shared.config.isEmpty && shared.state.isIdle) else { return nil }
             // A hold key whose release never reached the tap (secure input,
             // tap timeout) must not keep its layer or modifiers stuck on.
@@ -177,7 +185,6 @@ final class KeyTap: @unchecked Sendable {
             where shared.verifiable[trigger] == true && !(isKey && keycode == trigger) && !keyIsDown(trigger) {
                 KeyEngine.forget(trigger: trigger, config: shared.config, state: &shared.state)
             }
-            var input = input
             input.app = shared.app
             let before = Set(KeyEngine.heldTriggers(config: shared.config, state: shared.state))
             let outputs = KeyEngine.process(input, config: shared.config, state: &shared.state)
