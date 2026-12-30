@@ -68,6 +68,11 @@ enum ToolsChecks {
             status.fansManual = true; status.awdlDown = true; status.fanError = "x"
             return HardwareStatus.decode(status.encoded()) == status ? nil : "differs"
         }),
+        ("tools: a restarted helper reads back the fan speed", {
+            for percent in [0, 70, 100] where FanMarker.decode(FanMarker.encode(percent)) != percent { return "\(percent)" }
+            for bad in ["", "x", "-1", "101"] where FanMarker.decode(Data(bad.utf8)) != nil { return "accepted \"\(bad)\"" }
+            return nil
+        }),
         ("finder cut: only what ⌘X copied is moved, once", {
             var t = FinderCut.Tracker()
             t.pressedCut(count: 5); t.observed(count: 5, hasFiles: true)

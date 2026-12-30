@@ -4,7 +4,7 @@ import IOKit.hid
 import VHIDClient
 
 /// Everything runs on the main queue; XPC and driver callbacks hop onto it.
-/// Only the watch over the heartbeat has a thread of its own.
+/// Only the watch over the heartbeat and the hardware control run elsewhere.
 final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     private var status = HelperStatus()
     private var connection: NSXPCConnection?
@@ -27,7 +27,7 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
     private var hardwareConnection: NSXPCConnection?
 
     func start() {
-        hardware.restoreAfterCrash()
+        hardware.start()
         status.daemonVersion = Self.daemonVersion()
         status.inputAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         HelperLog.info("driver package \(status.daemonVersion ?? "missing"); input monitoring \(status.inputAccess ? "granted" : "not granted")")
@@ -38,9 +38,9 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
 
     func shutdown() {
         watch.stop()
-        hardware.restore("the helper is stopping")
         grabber.releaseAll()
         bvhid_reset()
+        hardware.stop()
         bvhid_stop()
         daemon?.terminate()
         HelperLog.info("stopped")
@@ -76,16 +76,14 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
 
     func setHardware(fanPercent: Int, lowLatencyWiFi: Bool, reply: @escaping (Data) -> Void) {
         let caller = NSXPCConnection.current()
-        DispatchQueue.main.async {
-            self.hardwareConnection = caller
-            reply(self.hardware.set(fanPercent: fanPercent < 0 ? nil : min(fanPercent, 100), lowLatencyWiFi: lowLatencyWiFi).encoded())
-        }
+        DispatchQueue.main.async { self.hardwareConnection = caller }
+        hardware.set(fanPercent: fanPercent < 0 ? nil : min(fanPercent, 100), lowLatencyWiFi: lowLatencyWiFi) { reply($0.encoded()) }
     }
 
     private func disconnected(_ which: NSXPCConnection?) {
         if let which, which === hardwareConnection {
             hardwareConnection = nil
-            hardware.restore("Bosun disconnected")
+            hardware.disconnected()
         }
         guard let which, which === connection else { return }
         connection = nil
@@ -189,7 +187,6 @@ final class Helper: NSObject, NSXPCListenerDelegate, BosunHelperProtocol {
 
     private func tick() {
         watch.beat()
-        hardware.tick()
         checkAccess()
         if !status.serviceConnected { ensureDaemon() }
     }

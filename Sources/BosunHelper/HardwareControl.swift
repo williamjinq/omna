@@ -6,45 +6,90 @@ import IOKit
 
 /// Fan speed and the AirDrop radio interface: the two things in Bosun's Tools
 /// that need root. Everything here is temporary. It goes back to macOS when
-/// Bosun says so, disconnects or stops calling, when the helper stops, and, if
-/// the helper itself was killed, the next time it starts. Main queue only.
-final class HardwareControl {
+/// Bosun says so, disconnects or stops calling, and when the helper stops. A
+/// helper started after a crash carries on, and gives both back if Bosun does
+/// not call in time. Runs on a queue of its own: a slow disk or fan controller
+/// must not hold up the main thread, which moves the keys.
+final class HardwareControl: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "bosun.helper.hardware", qos: .userInitiated)
+    // queue only
     private var fanPercent: Int?
     private var lowLatencyWiFi = false
     private var status = HardwareStatus()
-    private var lastCall = Date.distantPast
+    private var timer: DispatchSourceTimer?
+    private var stopped = false
     private let fans = FanControl()
+    /// What the marker files say, so they are written only when that changes.
+    private var markedFans: Int?
+    private var markedWiFi = false
+    // any thread
+    private let lock = NSLock()
+    private var lastCall: TimeInterval = 0
 
     // /var/run is emptied at boot, exactly when the hardware state resets too.
     private static let fanMarker = "/var/run/local.jinqiu.Bosun.fans"
     private static let wifiMarker = "/var/run/local.jinqiu.Bosun.awdl"
 
-    func restoreAfterCrash() {
+    func start() {
+        noteCall()
+        queue.async { [self] in
+            resumeAfterCrash()
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 1, repeating: 1)
+            timer.setEventHandler { [weak self] in self?.tick() }
+            timer.resume()
+            self.timer = timer
+        }
+    }
+
+    /// Gives everything back, but does not wait long: the hardware may be what is stuck.
+    func stop() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            stopped = true
+            timer?.cancel()
+            restore("the helper is stopping")
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 2) == .timedOut { HelperLog.info("fans and Wi-Fi did not answer in time") }
+    }
+
+    func set(fanPercent: Int?, lowLatencyWiFi: Bool, reply: @escaping (HardwareStatus) -> Void) {
+        noteCall()
+        queue.async { [self] in
+            guard !stopped else { return reply(status) }
+            if fanPercent != self.fanPercent { HelperLog.info("fans: \(fanPercent.map { "\($0)%" } ?? "automatic")") }
+            if lowLatencyWiFi != self.lowLatencyWiFi { HelperLog.info("low latency Wi-Fi: \(lowLatencyWiFi ? "on" : "off")") }
+            self.fanPercent = fanPercent
+            self.lowLatencyWiFi = lowLatencyWiFi
+            apply()
+            reply(status)
+        }
+    }
+
+    func disconnected() {
+        queue.async { [self] in restore("Bosun disconnected") }
+    }
+
+    // MARK: queue
+
+    private func resumeAfterCrash() {
         let manager = FileManager.default
-        if manager.fileExists(atPath: Self.fanMarker) {
-            HelperLog.info("fans were left under manual control; giving them back")
-            _ = fans.setAutomatic()
-            try? manager.removeItem(atPath: Self.fanMarker)
+        if let data = manager.contents(atPath: Self.fanMarker) {
+            fanPercent = FanMarker.decode(data)
+            markedFans = fanPercent ?? -1
+            HelperLog.info("fans were left under manual control; \(fanPercent.map { "keeping \($0)%" } ?? "giving them back")")
         }
         if manager.fileExists(atPath: Self.wifiMarker) {
-            HelperLog.info("awdl0 was left down; bringing it back")
-            _ = Interface.setUp("awdl0", true)
-            try? manager.removeItem(atPath: Self.wifiMarker)
+            HelperLog.info("awdl0 was left down; keeping it down")
+            lowLatencyWiFi = true
+            markedWiFi = true
         }
+        if markedFans != nil || markedWiFi { apply() }
     }
 
-    func set(fanPercent: Int?, lowLatencyWiFi: Bool) -> HardwareStatus {
-        lastCall = Date()
-        if fanPercent != self.fanPercent { HelperLog.info("fans: \(fanPercent.map { "\($0)%" } ?? "automatic")") }
-        if lowLatencyWiFi != self.lowLatencyWiFi { HelperLog.info("low latency Wi-Fi: \(lowLatencyWiFi ? "on" : "off")") }
-        self.fanPercent = fanPercent
-        self.lowLatencyWiFi = lowLatencyWiFi
-        apply()
-        return status
-    }
-
-    func restore(_ reason: String) {
-        guard fanPercent != nil || lowLatencyWiFi || status.fansManual || status.awdlDown else { return }
+    private func restore(_ reason: String) {
+        guard inUse else { return }
         HelperLog.info("fans and Wi-Fi back to macOS: \(reason)")
         fanPercent = nil
         lowLatencyWiFi = false
@@ -52,14 +97,22 @@ final class HardwareControl {
     }
 
     /// Once a second: sleep and macOS itself undo both settings now and then.
-    func tick() {
-        guard fanPercent != nil || lowLatencyWiFi || status.fansManual || status.awdlDown else { return }
-        if Date().timeIntervalSince(lastCall) > HelperConstants.hardwareTimeout {
+    private func tick() {
+        guard inUse else { return }
+        if Self.now - lock.withLock({ lastCall }) > HelperConstants.hardwareTimeout {
             restore("Bosun stopped responding")
         } else {
             apply()
         }
     }
+
+    private var inUse: Bool { fanPercent != nil || lowLatencyWiFi || markedFans != nil || markedWiFi }
+
+    /// Noted as the call arrives: a busy queue is not Bosun's silence.
+    private func noteCall() { lock.withLock { lastCall = Self.now } }
+
+    /// Uptime, which stands still while the Mac sleeps.
+    private static var now: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
     private func apply() {
         applyFans()
@@ -72,15 +125,19 @@ final class HardwareControl {
         let hot = [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         status.fansYielded = fanPercent != nil && hot
         if let fanPercent, !hot {
-            FileManager.default.createFile(atPath: Self.fanMarker, contents: nil)
+            if markedFans != fanPercent {
+                FileManager.default.createFile(atPath: Self.fanMarker, contents: FanMarker.encode(fanPercent))
+                markedFans = fanPercent
+            }
             status.fanError = fans.setManual(percent: fanPercent)
             status.fansManual = status.fanError == nil
             if status.fanError != nil { _ = fans.setAutomatic() }
-        } else if status.fansManual || FileManager.default.fileExists(atPath: Self.fanMarker) {
+        } else if markedFans != nil {
             status.fanError = fans.setAutomatic()
             if status.fanError == nil {
                 status.fansManual = false
                 try? FileManager.default.removeItem(atPath: Self.fanMarker)
+                markedFans = nil
             }
         } else {
             status.fanError = nil
@@ -93,15 +150,19 @@ final class HardwareControl {
                 status.wifiError = "This Mac has no awdl0 interface."
                 return
             }
-            guard up else { status.awdlDown = FileManager.default.fileExists(atPath: Self.wifiMarker); return }
-            FileManager.default.createFile(atPath: Self.wifiMarker, contents: nil)
+            guard up else { status.awdlDown = markedWiFi; return }
+            if !markedWiFi {
+                FileManager.default.createFile(atPath: Self.wifiMarker, contents: nil)
+                markedWiFi = true
+            }
             status.wifiError = Interface.setUp("awdl0", false)
             status.awdlDown = status.wifiError == nil
-        } else if status.awdlDown || FileManager.default.fileExists(atPath: Self.wifiMarker) {
+        } else if markedWiFi {
             status.wifiError = Interface.setUp("awdl0", true)
             if status.wifiError == nil {
                 status.awdlDown = false
                 try? FileManager.default.removeItem(atPath: Self.wifiMarker)
+                markedWiFi = false
             }
         } else {
             status.wifiError = nil

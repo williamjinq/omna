@@ -8,7 +8,7 @@ public enum HelperConstants {
     public static let daemonPlist = "local.jinqiu.Bosun.helper.plist"
     /// Bumped whenever the protocol, the helper or its launchd plist changes;
     /// Bosun replaces an older helper.
-    public static let version = 3
+    public static let version = 4
     public static let teamID = "65N4VF5643"
     public static let appIdentifier = "local.jinqiu.Bosun"
     public static let helperIdentifier = "local.jinqiu.Bosun.helper"
@@ -156,6 +156,15 @@ public struct HelperStatus: Codable, Equatable, Sendable {
 
     public func encoded() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
     public static func decode(_ data: Data) -> HelperStatus? { try? JSONDecoder().decode(HelperStatus.self, from: data) }
+}
+
+/// The file that says the fans are under manual control, and at what speed, so
+/// that a helper started after a crash can carry on. Empty from older helpers.
+public enum FanMarker {
+    public static func encode(_ percent: Int) -> Data { Data("\(percent)".utf8) }
+    public static func decode(_ data: Data) -> Int? {
+        Int(String(decoding: data, as: UTF8.self)).flatMap { (0...100).contains($0) ? $0 : nil }
+    }
 }
 
 /// What the helper did about fans and Wi-Fi.

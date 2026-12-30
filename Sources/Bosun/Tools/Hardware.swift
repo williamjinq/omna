@@ -4,6 +4,7 @@ import ServiceManagement
 
 /// Fan speed and low latency Wi-Fi, done by the root helper. Connected only
 /// while one of them is changed; the helper undoes both when this goes away.
+/// The fan speed is remembered and set again at the next start.
 @MainActor
 final class Hardware: ObservableObject {
     @Published private(set) var fanPercent: Int?
@@ -15,13 +16,29 @@ final class Hardware: ObservableObject {
 
     private var connection: NSXPCConnection?
     private var timer: Timer?
-    private var restartedOldHelper = false
+    /// Calls that failed in a row.
+    private var failures = 0
+    private static let fanKey = "tools.fanPercent"
 
     var helperInstalled: Bool { SMAppService.daemon(plistName: HelperConstants.daemonPlist).status == .enabled }
 
-    func setFans(_ percent: Int?) { fanPercent = percent; changed() }
+    func start() {
+        guard hasFans, helperInstalled, fanPercent == nil,
+              let saved = UserDefaults.standard.object(forKey: Self.fanKey) as? Int, (0...100).contains(saved) else { return }
+        Log.info("fans: back to \(saved)%", "tools")
+        fanPercent = saved
+        changed()
+    }
+
+    func setFans(_ percent: Int?) {
+        UserDefaults.standard.set(percent, forKey: Self.fanKey)
+        fanPercent = percent
+        changed()
+    }
+
     func setLowLatencyWiFi(_ on: Bool) { lowLatencyWiFi = on; changed() }
 
+    /// Back to macOS for now; the chosen fan speed stays remembered.
     func reset() {
         fanPercent = nil
         lowLatencyWiFi = false
@@ -32,7 +49,7 @@ final class Hardware: ObservableObject {
 
     private func changed() {
         problem = nil
-        restartedOldHelper = false
+        failures = 0
         guard active || connection != nil else { return }
         send()
         timer?.invalidate()
@@ -56,6 +73,7 @@ final class Hardware: ObservableObject {
     private func received(_ new: HardwareStatus?) {
         guard let new else { return }
         problem = nil
+        failures = 0
         if new != status { status = new }
         if !active { disconnect() }
     }
@@ -65,12 +83,13 @@ final class Hardware: ObservableObject {
         disconnect()
         status = HardwareStatus()
         guard active else { return }
-        // A helper from before an update does not know this call: have it replaced.
-        if !restartedOldHelper {
-            restartedOldHelper = true
+        // The timer calls again. A helper that crashed or is being replaced is back
+        // by then; one from before an update does not know this call: have it quit.
+        failures += 1
+        if failures == 3 {
             (connect().remoteObjectProxyWithErrorHandler { _ in } as? BosunHelperProtocol)?.quit()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.disconnect() }
-        } else {
+        } else if failures > 3 {
             problem = "The Omna helper is not answering."
         }
     }

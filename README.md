@@ -72,7 +72,7 @@ macOS asks for each one separately. Leave out what you do not use.
 `BosunHelper` runs as root because taking over keyboards, setting fan speed and pausing AirDrop's radio link need it. You install it from Keyboard settings and approve it in Login Items.
 
 - If Omna quits or hangs, the helper releases the keyboards after 3 seconds, and returns fans and Wi-Fi to macOS after at most 10.
-- If the helper itself gets stuck, it ends within about 4 seconds, which also frees the keyboards, and launchd starts it again.
+- If the helper itself gets stuck, it ends within about 4 seconds, which also frees the keyboards, and launchd starts it again. Fans and Wi-Fi keep their setting.
 - Left ⌃⌥⌘ + Esc releases the keyboards at any time.
 
 ## Development

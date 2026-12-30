@@ -14,7 +14,10 @@ final class ToolsModule: ObservableObject, BosunModule {
     let use = DeviceUse()
     let hardware = Hardware()
 
-    func start() { use.start() }
+    func start() {
+        use.start()
+        hardware.start()
+    }
 
     func stop() {
         CleanScreen.shared.end()
